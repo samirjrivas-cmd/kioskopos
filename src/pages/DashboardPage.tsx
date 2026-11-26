@@ -33,11 +33,14 @@ import { Product, Sale } from '@/types/database';
 import {
   formatCurrency,
   formatDateTime,
+  formatRateNumber,
   formatSecondaryCurrency,
   formatShortDate,
   formatStock,
+  getLocalCurrencySymbol,
   isSameLocalDay,
   PAYMENT_METHOD_LABELS,
+  RATE_TYPE_SHORT,
   roundMoney,
 } from '@/utils/format';
 
@@ -58,6 +61,10 @@ export function DashboardPage() {
     const todaySales = completedSales.filter((s) => isSameLocalDay(s.created_at));
 
     const salesTodayTotal = roundMoney(todaySales.reduce((acc, s) => acc + s.total, 0));
+    const hasFrozenLocalToday = todaySales.some((s) => s.local_total && s.local_total > 0);
+    const salesTodayLocalTotal = hasFrozenLocalToday
+      ? roundMoney(todaySales.reduce((acc, s) => acc + (s.local_total || 0), 0))
+      : null;
 
     let profitToday = 0;
     for (const s of todaySales) {
@@ -79,6 +86,7 @@ export function DashboardPage() {
 
     return {
       salesTodayTotal,
+      salesTodayLocalTotal,
       salesTodayCount: todaySales.length,
       profitToday,
       profitMarginPct,
@@ -131,7 +139,10 @@ export function DashboardPage() {
     return <DashboardSkeleton />;
   }
 
-  const secondarySalesToday = formatSecondaryCurrency(metrics.salesTodayTotal, store);
+  const secondarySalesToday =
+    metrics.salesTodayLocalTotal !== null && metrics.salesTodayLocalTotal > 0
+      ? formatCurrency(metrics.salesTodayLocalTotal, getLocalCurrencySymbol(store))
+      : formatSecondaryCurrency(metrics.salesTodayTotal, store);
 
   return (
     <div className="space-y-6">
@@ -568,8 +579,23 @@ export function DashboardPage() {
                           {PAYMENT_METHOD_LABELS[sale.payment_method]}
                         </span>
                       </td>
-                      <td className="px-6 py-3.5 text-right font-bold text-slate-900">
-                        {formatCurrency(sale.total, currency)}
+                      <td className="px-6 py-3.5 text-right">
+                        <p className="font-bold text-slate-900">
+                          {formatCurrency(sale.total, currency)}
+                        </p>
+                        {sale.local_total && sale.local_total > 0 && (
+                          <p className="text-[10px] font-semibold text-slate-500">
+                            {formatCurrency(
+                              sale.local_total,
+                              sale.local_currency_symbol || getLocalCurrencySymbol(store)
+                            )}
+                            {sale.applied_rate_type && sale.applied_exchange_rate
+                              ? ` · ${RATE_TYPE_SHORT[sale.applied_rate_type]} ${formatRateNumber(
+                                  sale.applied_exchange_rate
+                                )}`
+                              : ''}
+                          </p>
+                        )}
                       </td>
                       <td className="px-6 py-3.5 text-right">
                         <button

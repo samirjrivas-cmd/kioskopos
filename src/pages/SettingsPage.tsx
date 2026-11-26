@@ -1,10 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Building2,
+  Clock,
   Coins,
   Image as ImageIcon,
   Plus,
   Receipt,
+  RefreshCw,
   Save,
   Sparkles,
   Store as StoreIcon,
@@ -15,7 +18,14 @@ import {
 import { toast } from 'sonner';
 import { useApp } from '@/context/AppContext';
 import { uploadImageAsset } from '@/lib/supabase';
-import { formatCurrency } from '@/utils/format';
+import { RateType } from '@/types/database';
+import {
+  formatCurrency,
+  formatRateNumber,
+  formatRateUpdatedAt,
+  getStoreRate,
+  RATE_TYPE_SHORT,
+} from '@/utils/format';
 
 const CATEGORY_COLORS = [
   '#0EA5E9',
@@ -34,6 +44,9 @@ export function SettingsPage() {
     store,
     categories,
     isDemoMode,
+    syncingRates,
+    rateSyncWarning,
+    syncExchangeRates,
     updateStore,
     addCategory,
     removeCategory,
@@ -46,9 +59,10 @@ export function SettingsPage() {
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
   const [currencySymbol, setCurrencySymbol] = useState('$');
-  const [enableDual, setEnableDual] = useState(false);
-  const [secondaryCurrency, setSecondaryCurrency] = useState('Bs');
-  const [exchangeRate, setExchangeRate] = useState('36.50');
+  const [secondaryCurrency, setSecondaryCurrency] = useState('Bs.');
+  const [bcvRate, setBcvRate] = useState('0');
+  const [usdtRate, setUsdtRate] = useState('0');
+  const [defaultPosRateType, setDefaultPosRateType] = useState<RateType>('bcv');
   const [receiptFooter, setReceiptFooter] = useState('');
 
   const [uploadingLogo, setUploadingLogo] = useState(false);
@@ -69,15 +83,12 @@ export function SettingsPage() {
       setPhone(store.phone || '');
       setAddress(store.address || '');
       setCurrencySymbol(store.currency_symbol || '$');
-      if (store.secondary_currency_symbol && store.exchange_rate) {
-        setEnableDual(true);
-        setSecondaryCurrency(store.secondary_currency_symbol);
-        setExchangeRate(String(store.exchange_rate));
-      } else {
-        setEnableDual(false);
-        setSecondaryCurrency('Bs');
-        setExchangeRate('36.50');
-      }
+      setSecondaryCurrency(store.secondary_currency_symbol || 'Bs.');
+      const resolvedBcv = getStoreRate(store, 'bcv');
+      const resolvedUsdt = getStoreRate(store, 'usdt');
+      setBcvRate(resolvedBcv > 0 ? String(resolvedBcv) : '');
+      setUsdtRate(resolvedUsdt > 0 ? String(resolvedUsdt) : '');
+      setDefaultPosRateType(store.default_pos_rate_type || 'bcv');
       setReceiptFooter(store.receipt_footer || '');
     }
   }, [store]);
@@ -103,11 +114,36 @@ export function SettingsPage() {
       toast.error('El nombre del comercio es obligatorio.');
       return;
     }
-    const parsedRate = parseFloat(exchangeRate);
-    if (enableDual && (Number.isNaN(parsedRate) || parsedRate <= 0)) {
-      toast.error('Ingresa una tasa de cambio válida mayor a 0.');
+
+    const parsedBcv = bcvRate.trim() === '' ? 0 : parseFloat(bcvRate.replace(',', '.'));
+    const parsedUsdt = usdtRate.trim() === '' ? 0 : parseFloat(usdtRate.replace(',', '.'));
+
+    if (Number.isNaN(parsedBcv) || parsedBcv < 0) {
+      toast.error('Ingresa una Tasa BCV válida (0 o mayor).');
       return;
     }
+    if (Number.isNaN(parsedUsdt) || parsedUsdt < 0) {
+      toast.error('Ingresa una Tasa USDT válida (0 o mayor).');
+      return;
+    }
+
+    const ratesChanged =
+      !store ||
+      Math.abs(parsedBcv - (store.bcv_rate || 0)) > 0.0001 ||
+      Math.abs(parsedUsdt - (store.usdt_rate || 0)) > 0.0001;
+
+    const legacyRate =
+      defaultPosRateType === 'usdt'
+        ? parsedUsdt > 0
+          ? parsedUsdt
+          : parsedBcv > 0
+          ? parsedBcv
+          : null
+        : parsedBcv > 0
+        ? parsedBcv
+        : parsedUsdt > 0
+        ? parsedUsdt
+        : null;
 
     setSaving(true);
     try {
@@ -118,16 +154,24 @@ export function SettingsPage() {
         phone: phone.trim(),
         address: address.trim(),
         currency_symbol: currencySymbol.trim() || '$',
-        secondary_currency_symbol: enableDual ? secondaryCurrency.trim() || 'Bs' : null,
-        exchange_rate: enableDual ? parsedRate : null,
+        secondary_currency_symbol: secondaryCurrency.trim() || 'Bs.',
+        exchange_rate: legacyRate,
+        bcv_rate: parsedBcv,
+        usdt_rate: parsedUsdt,
+        rates_updated_at: ratesChanged ? new Date().toISOString() : store?.rates_updated_at || null,
+        default_pos_rate_type: defaultPosRateType,
         receipt_footer: receiptFooter.trim() || '¡Gracias por su compra!',
       });
-      toast.success('Configuración del comercio guardada correctamente.');
+      toast.success('Configuración y tasas guardadas correctamente.');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Error guardando configuración');
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleSyncNow = async () => {
+    await syncExchangeRates({ silent: false });
   };
 
   const handleAddCategory = async (e: React.FormEvent) => {
@@ -170,7 +214,18 @@ export function SettingsPage() {
     }
   };
 
-  const rateNum = parseFloat(exchangeRate);
+  const bcvNum = parseFloat(bcvRate.replace(',', '.')) || 0;
+  const usdtNum = parseFloat(usdtRate.replace(',', '.')) || 0;
+  const activePreviewRate =
+    defaultPosRateType === 'usdt'
+      ? usdtNum > 0
+        ? usdtNum
+        : bcvNum
+      : bcvNum > 0
+      ? bcvNum
+      : usdtNum;
+  const spreadPct =
+    bcvNum > 0 && usdtNum > 0 ? ((usdtNum - bcvNum) / bcvNum) * 100 : null;
 
   return (
     <div className="space-y-6 pb-10">
@@ -292,70 +347,201 @@ export function SettingsPage() {
             </div>
           </div>
 
-          {/* Card 2: Currency & Exchange Rate */}
-          <div className="card p-6 space-y-5">
-            <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-              <Coins className="h-4 w-4 text-emerald-600" />
-              <h2 className="text-sm font-bold text-slate-900">Monedas y Tasa de Cambio</h2>
+          {/* Card 2: Dual Exchange Rate Panel (BCV & USDT) */}
+          <div id="tasas" className="card p-6 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <Coins className="h-4 w-4 text-emerald-600" />
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Gestión de Tipo de Cambio Dual (BCV / USDT)
+                  </h2>
+                  <p className="text-[11px] text-slate-500">
+                    Sincroniza automáticamente o fija manualmente tus tasas de cierre / modo sin internet.
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={syncingRates}
+                onClick={handleSyncNow}
+                className="btn-secondary py-1.5 px-3 text-xs border-indigo-200 bg-indigo-50/60 text-indigo-700 hover:bg-indigo-100"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${syncingRates ? 'animate-spin' : ''}`} />
+                {syncingRates ? 'Sincronizando...' : 'Sincronizar Tasas Ahora'}
+              </button>
             </div>
 
+            {rateSyncWarning && (
+              <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                <span>{rateSyncWarning}</span>
+              </div>
+            )}
+
+            {/* Currency symbols */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Símbolo Moneda Principal
+                  Símbolo Moneda Base (USD)
                 </label>
                 <input
                   type="text"
                   required
                   value={currencySymbol}
                   onChange={(e) => setCurrencySymbol(e.target.value)}
-                  placeholder="$, Bs, R$, COP..."
+                  placeholder="$"
                   className="input-field font-bold"
                 />
               </div>
 
-              <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-                <div>
-                  <p className="text-xs font-bold text-slate-800">Moneda Secundaria Dual</p>
-                  <p className="text-[11px] text-slate-500">Conversión automática en POS</p>
-                </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Símbolo Moneda Local
+                </label>
                 <input
-                  type="checkbox"
-                  checked={enableDual}
-                  onChange={(e) => setEnableDual(e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  type="text"
+                  value={secondaryCurrency}
+                  onChange={(e) => setSecondaryCurrency(e.target.value)}
+                  placeholder="Bs."
+                  className="input-field font-bold"
                 />
               </div>
+            </div>
 
-              {enableDual && (
-                <>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Símbolo Moneda Secundaria
-                    </label>
-                    <input
-                      type="text"
-                      value={secondaryCurrency}
-                      onChange={(e) => setSecondaryCurrency(e.target.value)}
-                      placeholder="Bs"
-                      className="input-field font-bold"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Tasa de Cambio (1 {currencySymbol} =)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0.0001"
-                      value={exchangeRate}
-                      onChange={(e) => setExchangeRate(e.target.value)}
-                      className="input-field font-bold text-indigo-700"
-                    />
-                  </div>
-                </>
+            {/* Editable BCV and USDT Rates */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="rounded-xl border border-indigo-100 bg-indigo-50/40 p-4 space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-indigo-900">
+                    Tasa Oficial (BCV)
+                  </label>
+                  <span className="rounded-md bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">
+                    Banco Central
+                  </span>
+                </div>
+                <div className="relative">
+                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">
+                    {secondaryCurrency || 'Bs.'}
+                  </span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={bcvRate}
+                    onChange={(e) => setBcvRate(e.target.value)}
+                    placeholder="Ej. 52.40"
+                    className="input-field pl-11 text-base font-extrabold text-indigo-800 bg-white"
+                  />
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Ideal para cobros por Punto de Venta bancario, Pago Móvil o Transferencia.
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-emerald-100 bg-emerald-50/40 p-4 space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-emerald-900">
+                    Tasa de Mercado (USDT)
+                  </label>
+                  <span className="rounded-md bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                    Reposición / Binance
+                  </span>
+                </div>
+                <div className="relative">
+                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">
+                    {secondaryCurrency || 'Bs.'}
+                  </span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={usdtRate}
+                    onChange={(e) => setUsdtRate(e.target.value)}
+                    placeholder="Ej. 61.50"
+                    className="input-field pl-11 text-base font-extrabold text-emerald-800 bg-white"
+                  />
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Referencia para reposición de inventario, rentabilidad real y pagos digitales.
+                </p>
+              </div>
+            </div>
+
+            {/* Spread & Timestamp Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 border border-slate-200/80 px-4 py-2.5 text-xs">
+              <span className="inline-flex items-center gap-1.5 text-slate-500">
+                <Clock className="h-3.5 w-3.5" />
+                Última actualización:{' '}
+                <strong className="text-slate-800">
+                  {formatRateUpdatedAt(store?.rates_updated_at)}
+                </strong>
+              </span>
+              {spreadPct !== null && (
+                <span
+                  className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                    spreadPct > 15
+                      ? 'bg-amber-100 text-amber-800'
+                      : 'bg-slate-200/70 text-slate-700'
+                  }`}
+                >
+                  Brecha cambiaria (USDT vs BCV): {spreadPct >= 0 ? '+' : ''}
+                  {spreadPct.toFixed(1)}%
+                </span>
               )}
+            </div>
+
+            {/* Default POS Checkout Rate Selector */}
+            <div className="space-y-2">
+              <label className="block text-xs font-bold text-slate-700">
+                Tasa Predeterminada para Cobros en Caja (POS)
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setDefaultPosRateType('bcv')}
+                  className={`rounded-xl border p-3.5 text-left transition ${
+                    defaultPosRateType === 'bcv'
+                      ? 'border-indigo-600 bg-indigo-50/80 ring-2 ring-indigo-500/20'
+                      : 'border-slate-200 bg-white hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-extrabold text-indigo-900">
+                      Tasa BCV (Oficial)
+                    </span>
+                    <span className="text-xs font-bold text-indigo-700">
+                      {secondaryCurrency || 'Bs.'} {formatRateNumber(bcvNum)}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    La caja abrirá preseleccionada en tasa oficial BCV (podrás alternar en el checkout).
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setDefaultPosRateType('usdt')}
+                  className={`rounded-xl border p-3.5 text-left transition ${
+                    defaultPosRateType === 'usdt'
+                      ? 'border-emerald-600 bg-emerald-50/80 ring-2 ring-emerald-500/20'
+                      : 'border-slate-200 bg-white hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-extrabold text-emerald-900">
+                      Tasa USDT (Mercado)
+                    </span>
+                    <span className="text-xs font-bold text-emerald-700">
+                      {secondaryCurrency || 'Bs.'} {formatRateNumber(usdtNum)}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    La caja abrirá preseleccionada en tasa USDT (podrás alternar en el checkout).
+                  </p>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -422,11 +608,19 @@ export function SettingsPage() {
                   <span>TOTAL</span>
                   <span>{formatCurrency(2.2, currencySymbol)}</span>
                 </div>
-                {enableDual && !Number.isNaN(rateNum) && rateNum > 0 && (
-                  <div className="flex justify-between text-[10px] text-slate-500">
-                    <span>Ref. ({secondaryCurrency})</span>
-                    <span>{formatCurrency(2.2 * rateNum, secondaryCurrency)}</span>
-                  </div>
+                {activePreviewRate > 0 && (
+                  <>
+                    <div className="flex justify-between text-[10px] text-slate-600 font-semibold">
+                      <span>Total ({secondaryCurrency || 'Bs.'})</span>
+                      <span>{formatCurrency(2.2 * activePreviewRate, secondaryCurrency || 'Bs.')}</span>
+                    </div>
+                    <div className="flex justify-between text-[9px] text-slate-400">
+                      <span>Tasa {RATE_TYPE_SHORT[defaultPosRateType]}</span>
+                      <span>
+                        {secondaryCurrency || 'Bs.'} {formatRateNumber(activePreviewRate)}
+                      </span>
+                    </div>
+                  </>
                 )}
               </div>
               <p className="text-[10px] text-slate-500 leading-relaxed">

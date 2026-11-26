@@ -1,6 +1,10 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
+import {
+  ExchangeRateSyncResult,
+  syncStoreExchangeRates,
+} from '@/services/exchangeRateService';
 import {
   adjustInventoryRecord,
   completeSaleRecord,
@@ -53,6 +57,9 @@ interface AppContextValue {
   authLoading: boolean;
   dataLoading: boolean;
   isDemoMode: boolean;
+  syncingRates: boolean;
+  rateSyncWarning: string | null;
+  syncExchangeRates: (options?: { silent?: boolean }) => Promise<ExchangeRateSyncResult | null>;
   signIn: (email: string, password: string) => Promise<void>;
   signUp: (email: string, password: string, fullName: string) => Promise<{ needsEmailConfirmation?: boolean }>;
   enterDemoMode: () => Promise<void>;
@@ -102,6 +109,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [sales, setSales] = useState<Sale[]>([]);
   const [authLoading, setAuthLoading] = useState(true);
   const [dataLoading, setDataLoading] = useState(false);
+  const [syncingRates, setSyncingRates] = useState(false);
+  const [rateSyncWarning, setRateSyncWarning] = useState<string | null>(null);
+  const autoSyncedStoreRef = useRef<string | null>(null);
 
   const loadStoreAndData = useCallback(async (ownerId: string, demo: boolean) => {
     setDataLoading(true);
@@ -211,6 +221,60 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await loadStoreAndData(user.id, isDemoMode);
   }, [user, isDemoMode, loadStoreAndData]);
 
+  const syncExchangeRates = useCallback(
+    async (options?: { silent?: boolean }): Promise<ExchangeRateSyncResult | null> => {
+      if (!store) return null;
+      setSyncingRates(true);
+      try {
+        const result = await syncStoreExchangeRates(store, isDemoMode);
+        if (result.status !== 'fallback') {
+          setStore(result.store);
+        }
+        if (result.status === 'success') {
+          setRateSyncWarning(null);
+          if (!options?.silent) {
+            toast.success(result.message);
+          }
+        } else {
+          setRateSyncWarning(result.message);
+          toast.warning(result.message, { duration: 4500 });
+        }
+        return result;
+      } catch (err) {
+        const fallbackMsg =
+          store.bcv_rate > 0 || store.usdt_rate > 0
+            ? 'No se pudo actualizar las tasas. Se mantiene la última tasa guardada.'
+            : err instanceof Error
+            ? err.message
+            : 'No se pudo sincronizar las tasas.';
+        setRateSyncWarning(fallbackMsg);
+        toast.warning(fallbackMsg, { duration: 4500 });
+        return null;
+      } finally {
+        setSyncingRates(false);
+      }
+    },
+    [store, isDemoMode]
+  );
+
+  // Sincronización automática discreta si faltan tasas o pasaron más de 15 minutos
+  useEffect(() => {
+    if (!store) {
+      autoSyncedStoreRef.current = null;
+      return;
+    }
+    if (autoSyncedStoreRef.current === store.id) return;
+    autoSyncedStoreRef.current = store.id;
+
+    const STALE_MS = 15 * 60 * 1000;
+    const lastSyncMs = store.rates_updated_at ? new Date(store.rates_updated_at).getTime() : 0;
+    const isStale = !lastSyncMs || Number.isNaN(lastSyncMs) || Date.now() - lastSyncMs > STALE_MS;
+
+    if (store.bcv_rate <= 0 || store.usdt_rate <= 0 || isStale) {
+      void syncExchangeRates({ silent: true });
+    }
+  }, [store, syncExchangeRates]);
+
   const signIn = async (email: string, password: string) => {
     const loggedUser = await signInUser(email, password, isDemoMode);
     setUser(loggedUser);
@@ -242,6 +306,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
     setUser(null);
     setStore(null);
+    setRateSyncWarning(null);
+    autoSyncedStoreRef.current = null;
     setCategories([]);
     setProducts([]);
     setMovements([]);
@@ -269,6 +335,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!store) throw new Error('Comercio no encontrado.');
     const updated = await updateStoreRecord(store.id, payload, isDemoMode);
     setStore(updated);
+    if (payload.bcv_rate !== undefined || payload.usdt_rate !== undefined) {
+      setRateSyncWarning(null);
+    }
     return updated;
   };
 
@@ -398,6 +467,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         authLoading,
         dataLoading,
         isDemoMode,
+        syncingRates,
+        rateSyncWarning,
+        syncExchangeRates,
         signIn,
         signUp,
         enterDemoMode,

@@ -3,11 +3,14 @@ import { Receipt, Search, ShoppingBag, TrendingUp } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { ReceiptModal } from '@/components/ReceiptModal';
 import { TableSkeleton } from '@/components/Skeleton';
-import { PaymentMethod, Sale } from '@/types/database';
+import { PaymentMethod, RateType, Sale } from '@/types/database';
 import {
   formatCurrency,
   formatDateTime,
+  formatRateNumber,
+  getLocalCurrencySymbol,
   PAYMENT_METHOD_LABELS,
+  RATE_TYPE_SHORT,
   roundMoney,
 } from '@/utils/format';
 
@@ -15,9 +18,11 @@ export function SalesHistoryPage() {
   const { store, sales, customers, dataLoading } = useApp();
   const [search, setSearch] = useState('');
   const [methodFilter, setMethodFilter] = useState<'all' | PaymentMethod>('all');
+  const [rateFilter, setRateFilter] = useState<'all' | RateType>('all');
   const [selectedSale, setSelectedSale] = useState<Sale | null>(null);
 
   const currency = store?.currency_symbol || '$';
+  const defaultLocalSymbol = getLocalCurrencySymbol(store);
 
   const customerMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -29,6 +34,7 @@ export function SalesHistoryPage() {
     const q = search.trim().toLowerCase();
     return sales.filter((s) => {
       if (methodFilter !== 'all' && s.payment_method !== methodFilter) return false;
+      if (rateFilter !== 'all' && s.applied_rate_type !== rateFilter) return false;
       if (q) {
         const custName = (s.customer_id ? customerMap.get(s.customer_id) : 'cliente general') || '';
         return (
@@ -38,16 +44,29 @@ export function SalesHistoryPage() {
       }
       return true;
     });
-  }, [sales, search, methodFilter, customerMap]);
+  }, [sales, search, methodFilter, rateFilter, customerMap]);
 
   const totals = useMemo(() => {
     const revenue = roundMoney(filteredSales.reduce((acc, s) => acc + s.total, 0));
     let profit = 0;
+    let localRevenue = 0;
+    let hasLocalRevenue = false;
     for (const s of filteredSales) {
       const cost = (s.items || []).reduce((acc, it) => acc + it.unit_cost * it.quantity, 0);
       profit += s.total - cost;
+      if (s.local_total !== null && s.local_total !== undefined && s.local_total > 0) {
+        localRevenue += s.local_total;
+        hasLocalRevenue = true;
+      } else if (s.applied_exchange_rate && s.applied_exchange_rate > 0) {
+        localRevenue += roundMoney(s.total * s.applied_exchange_rate);
+        hasLocalRevenue = true;
+      }
     }
-    return { revenue, profit: roundMoney(profit) };
+    return {
+      revenue,
+      profit: roundMoney(profit),
+      localRevenue: hasLocalRevenue ? roundMoney(localRevenue) : null,
+    };
   }, [filteredSales]);
 
   if (dataLoading) return <TableSkeleton rows={6} />;
@@ -72,6 +91,11 @@ export function SalesHistoryPage() {
               <p className="text-sm font-extrabold text-slate-900">
                 {formatCurrency(totals.revenue, currency)}
               </p>
+              {totals.localRevenue !== null && (
+                <p className="text-[10px] font-bold text-indigo-600">
+                  {formatCurrency(totals.localRevenue, defaultLocalSymbol)}
+                </p>
+              )}
             </div>
           </div>
           <div className="card px-4 py-2.5 flex items-center gap-2.5">
@@ -99,17 +123,29 @@ export function SalesHistoryPage() {
           />
         </div>
 
-        <select
-          value={methodFilter}
-          onChange={(e) => setMethodFilter(e.target.value as 'all' | PaymentMethod)}
-          className="input-field py-2 text-xs w-auto min-w-[190px]"
-        >
-          <option value="all">Todos los métodos de pago</option>
-          <option value="cash">Efectivo</option>
-          <option value="transfer">Transferencia / Pago Móvil</option>
-          <option value="card">Punto de Venta / Tarjeta</option>
-          <option value="credit">Crédito / Fiado</option>
-        </select>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={rateFilter}
+            onChange={(e) => setRateFilter(e.target.value as 'all' | RateType)}
+            className="input-field py-2 text-xs w-auto min-w-[140px]"
+          >
+            <option value="all">Todas las tasas</option>
+            <option value="bcv">Tasa BCV</option>
+            <option value="usdt">Tasa USDT</option>
+          </select>
+
+          <select
+            value={methodFilter}
+            onChange={(e) => setMethodFilter(e.target.value as 'all' | PaymentMethod)}
+            className="input-field py-2 text-xs w-auto min-w-[190px]"
+          >
+            <option value="all">Todos los métodos de pago</option>
+            <option value="cash">Efectivo</option>
+            <option value="transfer">Transferencia / Pago Móvil</option>
+            <option value="card">Punto de Venta / Tarjeta</option>
+            <option value="credit">Crédito / Fiado</option>
+          </select>
+        </div>
       </div>
 
       {/* Table */}
@@ -128,6 +164,7 @@ export function SalesHistoryPage() {
                   <th className="px-4 py-3.5">Cliente</th>
                   <th className="px-4 py-3.5">Ítems</th>
                   <th className="px-4 py-3.5">Método de Pago</th>
+                  <th className="px-4 py-3.5">Tasa Aplicada</th>
                   <th className="px-4 py-3.5 text-right">Ganancia</th>
                   <th className="px-4 py-3.5 text-right">Total</th>
                   <th className="px-5 py-3.5 text-right">Acción</th>
@@ -167,11 +204,41 @@ export function SalesHistoryPage() {
                           {PAYMENT_METHOD_LABELS[sale.payment_method]}
                         </span>
                       </td>
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        {sale.applied_exchange_rate && sale.applied_exchange_rate > 0 ? (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold border ${
+                              sale.applied_rate_type === 'usdt'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                            }`}
+                          >
+                            {sale.applied_rate_type
+                              ? RATE_TYPE_SHORT[sale.applied_rate_type]
+                              : 'Tasa'}
+                            :{' '}
+                            {sale.local_currency_symbol || getLocalCurrencySymbol(store)}{' '}
+                            {formatRateNumber(sale.applied_exchange_rate)}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-slate-400">—</span>
+                        )}
+                      </td>
                       <td className="px-4 py-3.5 text-right text-xs font-semibold text-emerald-600">
                         +{formatCurrency(saleProfit, currency)}
                       </td>
-                      <td className="px-4 py-3.5 text-right font-extrabold text-slate-900">
-                        {formatCurrency(sale.total, currency)}
+                      <td className="px-4 py-3.5 text-right">
+                        <p className="font-extrabold text-slate-900">
+                          {formatCurrency(sale.total, currency)}
+                        </p>
+                        {sale.local_total && sale.local_total > 0 && (
+                          <p className="text-[11px] font-semibold text-slate-500">
+                            {formatCurrency(
+                              sale.local_total,
+                              sale.local_currency_symbol || getLocalCurrencySymbol(store)
+                            )}
+                          </p>
+                        )}
                       </td>
                       <td className="px-5 py-3.5 text-right">
                         <button

@@ -14,6 +14,8 @@ import {
 import { toast } from 'sonner';
 import { useApp } from '@/context/AppContext';
 import { uploadImageAsset } from '@/lib/supabase';
+import { fetchLiveExchangeRates } from '@/services/exchangeRateService';
+import { RateType } from '@/types/database';
 import { formatCurrency } from '@/utils/format';
 
 const CURRENCY_PRESETS = [
@@ -38,9 +40,12 @@ export function OnboardingPage() {
   const [address, setAddress] = useState('');
 
   const [currencySymbol, setCurrencySymbol] = useState('$');
-  const [enableDualCurrency, setEnableDualCurrency] = useState(false);
-  const [secondaryCurrency, setSecondaryCurrency] = useState('Bs');
-  const [exchangeRate, setExchangeRate] = useState('36.50');
+  const [enableDualCurrency, setEnableDualCurrency] = useState(true);
+  const [secondaryCurrency, setSecondaryCurrency] = useState('Bs.');
+  const [bcvRate, setBcvRate] = useState('');
+  const [usdtRate, setUsdtRate] = useState('');
+  const [defaultPosRateType, setDefaultPosRateType] = useState<RateType>('bcv');
+  const [fetchingRates, setFetchingRates] = useState(false);
   const [receiptFooter, setReceiptFooter] = useState(
     '¡Gracias por su compra! No se aceptan devoluciones en licores abiertos.'
   );
@@ -72,6 +77,22 @@ export function OnboardingPage() {
     setStep(2);
   };
 
+  const handleFetchInitialRates = async () => {
+    setFetchingRates(true);
+    try {
+      const live = await fetchLiveExchangeRates();
+      if (live.bcvRate) setBcvRate(String(live.bcvRate));
+      if (live.usdtRate) setUsdtRate(String(live.usdtRate));
+      if (live.bcvRate || live.usdtRate) {
+        toast.success('Tasas BCV / USDT cargadas automáticamente.');
+      } else {
+        toast.warning('No se pudieron consultar las APIs ahora. Puedes ingresarlas manualmente.');
+      }
+    } finally {
+      setFetchingRates(false);
+    }
+  };
+
   const handleFinish = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) {
@@ -80,11 +101,25 @@ export function OnboardingPage() {
       return;
     }
 
-    const parsedRate = parseFloat(exchangeRate);
-    if (enableDualCurrency && (Number.isNaN(parsedRate) || parsedRate <= 0)) {
-      toast.error('Ingresa una tasa de cambio válida mayor a 0.');
+    const parsedBcv = enableDualCurrency ? parseFloat(bcvRate) || 0 : 0;
+    const parsedUsdt = enableDualCurrency ? parseFloat(usdtRate) || 0 : 0;
+    if (enableDualCurrency && (parsedBcv < 0 || parsedUsdt < 0)) {
+      toast.error('Ingresa tasas válidas mayores o iguales a 0.');
       return;
     }
+
+    const activeLegacyRate =
+      defaultPosRateType === 'usdt'
+        ? parsedUsdt > 0
+          ? parsedUsdt
+          : parsedBcv > 0
+          ? parsedBcv
+          : null
+        : parsedBcv > 0
+        ? parsedBcv
+        : parsedUsdt > 0
+        ? parsedUsdt
+        : null;
 
     setSubmitting(true);
     try {
@@ -96,8 +131,12 @@ export function OnboardingPage() {
           phone: phone.trim(),
           address: address.trim(),
           currency_symbol: currencySymbol.trim() || '$',
-          secondary_currency_symbol: enableDualCurrency ? secondaryCurrency.trim() || 'Bs' : null,
-          exchange_rate: enableDualCurrency ? parsedRate : null,
+          secondary_currency_symbol: enableDualCurrency ? secondaryCurrency.trim() || 'Bs.' : null,
+          exchange_rate: enableDualCurrency ? activeLegacyRate : null,
+          bcv_rate: parsedBcv,
+          usdt_rate: parsedUsdt,
+          rates_updated_at: parsedBcv > 0 || parsedUsdt > 0 ? new Date().toISOString() : null,
+          default_pos_rate_type: defaultPosRateType,
           receipt_footer: receiptFooter.trim() || '¡Gracias por su compra!',
         },
         loadDemoCatalog
@@ -114,7 +153,7 @@ export function OnboardingPage() {
     }
   };
 
-  const rateNum = parseFloat(exchangeRate);
+  const rateNum = parseFloat(defaultPosRateType === 'usdt' ? usdtRate : bcvRate) || 0;
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex flex-col">
@@ -405,39 +444,94 @@ export function OnboardingPage() {
                   </div>
 
                   {enableDualCurrency && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          Símbolo Moneda Secundaria
-                        </label>
-                        <input
-                          type="text"
-                          value={secondaryCurrency}
-                          onChange={(e) => setSecondaryCurrency(e.target.value)}
-                          placeholder="Ej. Bs"
-                          className="input-field"
-                        />
+                    <div className="space-y-3 pt-1">
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          disabled={fetchingRates}
+                          onClick={handleFetchInitialRates}
+                          className="text-xs font-bold text-indigo-600 hover:text-indigo-700"
+                        >
+                          {fetchingRates
+                            ? 'Consultando tasas en vivo...'
+                            : '🔄 Obtener tasas BCV y USDT actuales'}
+                        </button>
                       </div>
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          Tasa (1 {currencySymbol} equivale a)
-                        </label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0.0001"
-                          value={exchangeRate}
-                          onChange={(e) => setExchangeRate(e.target.value)}
-                          placeholder="Ej. 36.50"
-                          className="input-field"
-                        />
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            Moneda Local
+                          </label>
+                          <input
+                            type="text"
+                            value={secondaryCurrency}
+                            onChange={(e) => setSecondaryCurrency(e.target.value)}
+                            placeholder="Ej. Bs."
+                            className="input-field"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            Tasa BCV (Oficial)
+                          </label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={bcvRate}
+                            onChange={(e) => setBcvRate(e.target.value)}
+                            placeholder="Ej. 52.40"
+                            className="input-field"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            Tasa USDT (Mercado)
+                          </label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={usdtRate}
+                            onChange={(e) => setUsdtRate(e.target.value)}
+                            placeholder="Ej. 61.50"
+                            className="input-field"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-slate-600">Tasa por defecto en POS:</span>
+                        <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 font-bold">
+                          <button
+                            type="button"
+                            onClick={() => setDefaultPosRateType('bcv')}
+                            className={`rounded-md px-2.5 py-1 ${
+                              defaultPosRateType === 'bcv'
+                                ? 'bg-indigo-600 text-white'
+                                : 'text-slate-600'
+                            }`}
+                          >
+                            BCV
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDefaultPosRateType('usdt')}
+                            className={`rounded-md px-2.5 py-1 ${
+                              defaultPosRateType === 'usdt'
+                                ? 'bg-emerald-600 text-white'
+                                : 'text-slate-600'
+                            }`}
+                          >
+                            USDT
+                          </button>
+                        </div>
                       </div>
                       {!Number.isNaN(rateNum) && rateNum > 0 && (
-                        <div className="sm:col-span-2 rounded-lg bg-white border border-indigo-100 px-3 py-2 text-xs text-indigo-800 flex items-center justify-between">
-                          <span>Vista previa en caja:</span>
+                        <div className="rounded-lg bg-white border border-indigo-100 px-3 py-2 text-xs text-indigo-800 flex items-center justify-between">
+                          <span>Vista previa en caja ({defaultPosRateType.toUpperCase()}):</span>
                           <span className="font-bold">
                             {formatCurrency(10, currencySymbol)} ≈{' '}
-                            {formatCurrency(10 * rateNum, secondaryCurrency || 'Bs')}
+                            {formatCurrency(10 * rateNum, secondaryCurrency || 'Bs.')}
                           </span>
                         </div>
                       )}

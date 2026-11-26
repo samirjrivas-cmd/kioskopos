@@ -19,8 +19,12 @@ create table if not exists public.stores (
   phone text default '',
   address text default '',
   currency_symbol text not null default '$',
-  secondary_currency_symbol text,
+  secondary_currency_symbol text default 'Bs',
   exchange_rate numeric(14, 4),
+  bcv_rate numeric(14, 4) not null default 0,
+  usdt_rate numeric(14, 4) not null default 0,
+  rates_updated_at timestamptz,
+  default_pos_rate_type text not null default 'bcv' check (default_pos_rate_type in ('bcv', 'usdt')),
   receipt_footer text not null default '¡Gracias por su compra! Vuelva pronto.',
   created_at timestamptz not null default now()
 );
@@ -121,6 +125,10 @@ create table if not exists public.sales (
   payment_method text not null check (payment_method in ('cash', 'transfer', 'card', 'credit')),
   amount_received numeric(12, 2),
   change_amount numeric(12, 2),
+  applied_rate_type text check (applied_rate_type is null or applied_rate_type in ('bcv', 'usdt')),
+  applied_exchange_rate numeric(14, 4),
+  local_currency_symbol text,
+  local_total numeric(14, 2),
   status text not null default 'completed' check (status in ('completed', 'voided')),
   created_at timestamptz not null default now()
 );

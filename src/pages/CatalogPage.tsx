@@ -21,10 +21,13 @@ import { InventoryAdjustModal } from '@/components/InventoryAdjustModal';
 import { TableSkeleton } from '@/components/Skeleton';
 import { MovementType, Product } from '@/types/database';
 import {
+  calculateRealProfitability,
   formatCurrency,
   formatDateTime,
-  formatSecondaryCurrency,
+  formatLocalAmount,
   formatStock,
+  getLocalCurrencySymbol,
+  getStoreRate,
   UNIT_SHORT,
 } from '@/utils/format';
 
@@ -52,6 +55,9 @@ export function CatalogPage() {
   const [seeding, setSeeding] = useState(false);
 
   const currency = store?.currency_symbol || '$';
+  const localSymbol = getLocalCurrencySymbol(store);
+  const bcvRate = getStoreRate(store, 'bcv');
+  const usdtRate = getStoreRate(store, 'usdt');
 
   const categoryMap = useMemo(() => {
     const map = new Map<string, { name: string; color: string }>();
@@ -346,7 +352,15 @@ export function CatalogPage() {
                   <tbody className="divide-y divide-slate-100">
                     {filteredProducts.map((p) => {
                       const cat = p.category_id ? categoryMap.get(p.category_id) : null;
-                      const dualPrice = formatSecondaryCurrency(p.sale_price, store);
+                      const prof = calculateRealProfitability(
+                        p.cost_price,
+                        p.sale_price,
+                        bcvRate,
+                        usdtRate
+                      );
+                      const bcvSaleText = formatLocalAmount(p.sale_price, bcvRate, localSymbol);
+                      const usdtSaleText = formatLocalAmount(p.sale_price, usdtRate, localSymbol);
+                      const costUsdtText = formatLocalAmount(p.cost_price, usdtRate, localSymbol);
                       return (
                         <tr key={p.id} className="hover:bg-slate-50/70 transition">
                           <td className="px-5 py-3.5">
@@ -394,19 +408,46 @@ export function CatalogPage() {
                             )}
                           </td>
                           <td className="px-4 py-3.5 text-right text-xs font-medium text-slate-600">
-                            {formatCurrency(p.cost_price, currency)}
+                            <p>{formatCurrency(p.cost_price, currency)}</p>
+                            {costUsdtText && (
+                              <p className="text-[10px] text-emerald-700 font-semibold">
+                                Rep. {costUsdtText}
+                              </p>
+                            )}
                           </td>
                           <td className="px-4 py-3.5 text-right">
                             <span className="inline-flex rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-bold text-emerald-700">
                               +{p.profit_margin.toFixed(1)}%
                             </span>
+                            {prof.hasDualSpread && p.cost_price > 0 && usdtRate !== bcvRate && (
+                              <p
+                                title="Rentabilidad real cobrando a BCV con reposición a tasa USDT"
+                                className={`mt-0.5 text-[10px] font-bold ${
+                                  prof.realMarginPctAtBcv <= 0
+                                    ? 'text-rose-600'
+                                    : prof.realMarginPctAtBcv < 10
+                                    ? 'text-amber-600'
+                                    : 'text-slate-500'
+                                }`}
+                              >
+                                Real BCV: {prof.realMarginPctAtBcv >= 0 ? '+' : ''}
+                                {prof.realMarginPctAtBcv.toFixed(1)}%
+                              </p>
+                            )}
                           </td>
                           <td className="px-4 py-3.5 text-right">
                             <p className="font-bold text-slate-900">
                               {formatCurrency(p.sale_price, currency)}
                             </p>
-                            {dualPrice && (
-                              <p className="text-[11px] text-indigo-600 font-medium">{dualPrice}</p>
+                            {bcvSaleText && (
+                              <p className="text-[10px] text-indigo-600 font-semibold">
+                                BCV: {bcvSaleText}
+                              </p>
+                            )}
+                            {usdtSaleText && (
+                              <p className="text-[10px] text-emerald-700 font-medium">
+                                USDT: {usdtSaleText}
+                              </p>
                             )}
                             {p.wholesale_price && p.wholesale_min_qty && (
                               <p className="text-[10px] text-emerald-700 font-medium">
@@ -456,7 +497,14 @@ export function CatalogPage() {
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {filteredProducts.map((p) => {
                 const cat = p.category_id ? categoryMap.get(p.category_id) : null;
-                const dualPrice = formatSecondaryCurrency(p.sale_price, store);
+                const prof = calculateRealProfitability(
+                  p.cost_price,
+                  p.sale_price,
+                  bcvRate,
+                  usdtRate
+                );
+                const bcvSaleText = formatLocalAmount(p.sale_price, bcvRate, localSymbol);
+                const usdtSaleText = formatLocalAmount(p.sale_price, usdtRate, localSymbol);
                 return (
                   <div
                     key={p.id}
@@ -498,14 +546,35 @@ export function CatalogPage() {
                           <p className="text-lg font-extrabold text-slate-900">
                             {formatCurrency(p.sale_price, currency)}
                           </p>
-                          {dualPrice && (
-                            <p className="text-[11px] font-semibold text-indigo-600">{dualPrice}</p>
+                          {bcvSaleText && (
+                            <p className="text-[10px] font-semibold text-indigo-600">
+                              BCV: {bcvSaleText}
+                            </p>
+                          )}
+                          {usdtSaleText && (
+                            <p className="text-[10px] font-medium text-emerald-700">
+                              USDT: {usdtSaleText}
+                            </p>
                           )}
                         </div>
                         <div className="text-right">
                           <span className="inline-flex rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
                             +{p.profit_margin.toFixed(0)}% margen
                           </span>
+                          {prof.hasDualSpread && p.cost_price > 0 && usdtRate !== bcvRate && (
+                            <p
+                              className={`mt-0.5 text-[10px] font-bold ${
+                                prof.realMarginPctAtBcv <= 0
+                                  ? 'text-rose-600'
+                                  : prof.realMarginPctAtBcv < 10
+                                  ? 'text-amber-600'
+                                  : 'text-slate-500'
+                              }`}
+                            >
+                              Real BCV: {prof.realMarginPctAtBcv >= 0 ? '+' : ''}
+                              {prof.realMarginPctAtBcv.toFixed(0)}%
+                            </p>
+                          )}
                           {p.wholesale_price && p.wholesale_min_qty && (
                             <p className="mt-0.5 text-[10px] text-slate-500">
                               Mayor: {formatCurrency(p.wholesale_price, currency)}

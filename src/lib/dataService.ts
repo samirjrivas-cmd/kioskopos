@@ -8,6 +8,7 @@ import {
   MovementType,
   PaymentMethod,
   Product,
+  RateType,
   Sale,
   SaleItem,
   Store,
@@ -222,7 +223,8 @@ export async function enterInstantDemoAccount(): Promise<AppUser> {
 export async function fetchStoreByOwner(ownerId: string, demoMode: boolean): Promise<Store | null> {
   if (demoMode || !supabase) {
     const db = readLocalDb();
-    return db.stores.find((s) => s.owner_id === ownerId) || null;
+    const found = db.stores.find((s) => s.owner_id === ownerId);
+    return found ? normalizeStore(found as unknown as Record<string, unknown>) : null;
   }
 
   const { data, error } = await supabase
@@ -794,6 +796,10 @@ export interface CompleteSaleInput {
   paymentMethod: PaymentMethod;
   amountReceived?: number | null;
   changeAmount?: number | null;
+  appliedRateType?: RateType | null;
+  appliedExchangeRate?: number | null;
+  localCurrencySymbol?: string | null;
+  localTotal?: number | null;
   existingSalesCount: number;
 }
 
@@ -830,6 +836,10 @@ export async function completeSaleRecord(
       payment_method: input.paymentMethod,
       amount_received: input.amountReceived ?? null,
       change_amount: input.changeAmount ?? null,
+      applied_rate_type: input.appliedRateType ?? null,
+      applied_exchange_rate: input.appliedExchangeRate ?? null,
+      local_currency_symbol: input.localCurrencySymbol ?? null,
+      local_total: input.localTotal !== undefined && input.localTotal !== null ? roundMoney(input.localTotal) : null,
       status: 'completed',
       created_at: now,
       items: saleItems,
@@ -887,6 +897,10 @@ export async function completeSaleRecord(
       payment_method: input.paymentMethod,
       amount_received: input.amountReceived ?? null,
       change_amount: input.changeAmount ?? null,
+      applied_rate_type: input.appliedRateType ?? null,
+      applied_exchange_rate: input.appliedExchangeRate ?? null,
+      local_currency_symbol: input.localCurrencySymbol ?? null,
+      local_total: input.localTotal !== undefined && input.localTotal !== null ? roundMoney(input.localTotal) : null,
       status: 'completed',
     })
     .select('*')
@@ -1094,6 +1108,21 @@ export async function seedDemoCatalogForStore(
 // ============================================================================
 
 function normalizeStore(raw: Record<string, unknown>): Store {
+  const legacyRate =
+    raw.exchange_rate !== null && raw.exchange_rate !== undefined
+      ? Number(raw.exchange_rate)
+      : null;
+  const rawBcv =
+    raw.bcv_rate !== null && raw.bcv_rate !== undefined
+      ? Number(raw.bcv_rate)
+      : legacyRate && legacyRate > 0
+      ? legacyRate
+      : 0;
+  const rawUsdt =
+    raw.usdt_rate !== null && raw.usdt_rate !== undefined ? Number(raw.usdt_rate) : 0;
+  const defaultRateType: RateType =
+    raw.default_pos_rate_type === 'usdt' ? 'usdt' : 'bcv';
+
   return {
     id: String(raw.id),
     owner_id: String(raw.owner_id),
@@ -1103,8 +1132,14 @@ function normalizeStore(raw: Record<string, unknown>): Store {
     phone: String(raw.phone || ''),
     address: String(raw.address || ''),
     currency_symbol: String(raw.currency_symbol || '$'),
-    secondary_currency_symbol: raw.secondary_currency_symbol ? String(raw.secondary_currency_symbol) : null,
-    exchange_rate: raw.exchange_rate !== null && raw.exchange_rate !== undefined ? Number(raw.exchange_rate) : null,
+    secondary_currency_symbol: raw.secondary_currency_symbol
+      ? String(raw.secondary_currency_symbol)
+      : 'Bs',
+    exchange_rate: legacyRate,
+    bcv_rate: Number.isFinite(rawBcv) && rawBcv > 0 ? rawBcv : 0,
+    usdt_rate: Number.isFinite(rawUsdt) && rawUsdt > 0 ? rawUsdt : 0,
+    rates_updated_at: raw.rates_updated_at ? String(raw.rates_updated_at) : null,
+    default_pos_rate_type: defaultRateType,
     receipt_footer: String(raw.receipt_footer || '¡Gracias por su compra!'),
     created_at: String(raw.created_at || new Date().toISOString()),
   };
@@ -1196,6 +1231,21 @@ function normalizeSale(raw: Record<string, unknown>): Sale {
     change_amount:
       raw.change_amount !== null && raw.change_amount !== undefined
         ? Number(raw.change_amount)
+        : null,
+    applied_rate_type:
+      raw.applied_rate_type === 'bcv' || raw.applied_rate_type === 'usdt'
+        ? raw.applied_rate_type
+        : null,
+    applied_exchange_rate:
+      raw.applied_exchange_rate !== null && raw.applied_exchange_rate !== undefined
+        ? Number(raw.applied_exchange_rate)
+        : null,
+    local_currency_symbol: raw.local_currency_symbol
+      ? String(raw.local_currency_symbol)
+      : null,
+    local_total:
+      raw.local_total !== null && raw.local_total !== undefined
+        ? Number(raw.local_total)
         : null,
     status: (raw.status as Sale['status']) || 'completed',
     created_at: String(raw.created_at || new Date().toISOString()),

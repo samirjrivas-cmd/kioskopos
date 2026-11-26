@@ -20,10 +20,15 @@ import { uploadImageAsset } from '@/lib/supabase';
 import { BarcodeScannerModal } from '@/components/BarcodeScannerModal';
 import { UnitType } from '@/types/database';
 import {
+  calculateRealProfitability,
   formatCurrency,
+  formatLocalAmount,
+  formatRateNumber,
   formatSecondaryCurrency,
   formatStock,
   generateBarcode,
+  getLocalCurrencySymbol,
+  getStoreRate,
   isDecimalUnit,
   roundMoney,
   UNIT_LABELS,
@@ -226,12 +231,26 @@ export function ProductFormPage() {
   };
 
   const currency = store?.currency_symbol || '$';
+  const localSymbol = getLocalCurrencySymbol(store);
+  const bcvRate = getStoreRate(store, 'bcv');
+  const usdtRate = getStoreRate(store, 'usdt');
   const costVal = parseFloat(costPrice) || 0;
+  const marginVal = parseFloat(profitMargin) || 0;
   const saleVal = parseFloat(salePrice) || 0;
   const unitProfit = roundMoney(saleVal - costVal);
+  const profitability = calculateRealProfitability(costVal, saleVal, bcvRate, usdtRate, marginVal);
   const dualSalePreview = formatSecondaryCurrency(saleVal, store);
   const selectedCategory = categories.find((c) => c.id === categoryId);
   const allowDecimals = isDecimalUnit(unitType);
+
+  const handleProtectBcvMargin = () => {
+    if (profitability.suggestedBcvSaleUsd > 0) {
+      handleSalePriceChange(profitability.suggestedBcvSaleUsd.toFixed(2));
+      toast.info(
+        `Precio ajustado a ${formatCurrency(profitability.suggestedBcvSaleUsd, currency)} para cubrir reposición USDT al cobrar a BCV.`
+      );
+    }
+  };
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6 pb-10">
@@ -451,6 +470,11 @@ export function ProductFormPage() {
                   onChange={(e) => handleCostChange(e.target.value)}
                   className="input-field text-base font-semibold"
                 />
+                {profitability.replacementCostLocal !== null && (
+                  <p className="mt-1 text-[11px] font-medium text-emerald-700">
+                    Reposición USDT: {formatCurrency(profitability.replacementCostLocal, localSymbol)}
+                  </p>
+                )}
               </div>
 
               <div>
@@ -484,26 +508,81 @@ export function ProductFormPage() {
                   onChange={(e) => handleSalePriceChange(e.target.value)}
                   className="input-field text-base font-extrabold text-indigo-700 border-indigo-200 bg-indigo-50/30"
                 />
+                {(profitability.saleLocalBcv !== null || profitability.saleLocalUsdt !== null) && (
+                  <div className="mt-1 flex flex-wrap gap-x-2 text-[11px] font-medium">
+                    {profitability.saleLocalBcv !== null && (
+                      <span className="text-indigo-700">
+                        BCV: {formatCurrency(profitability.saleLocalBcv, localSymbol)}
+                      </span>
+                    )}
+                    {profitability.saleLocalUsdt !== null && (
+                      <span className="text-emerald-700">
+                        USDT: {formatCurrency(profitability.saleLocalUsdt, localSymbol)}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 
-            {/* Live Profit Summary Pill */}
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 border border-slate-200/80 px-4 py-3 text-xs">
-              <div className="flex items-center gap-2">
-                <span className="text-slate-500">Ganancia estimada por unidad:</span>
-                <span
-                  className={`font-extrabold ${
-                    unitProfit >= 0 ? 'text-emerald-600' : 'text-rose-600'
+            {/* Live Dual-Rate Real Profitability Summary */}
+            <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-4 space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-slate-500">Ganancia nominal (cobro USDT / USD):</span>
+                  <span
+                    className={`font-extrabold ${
+                      unitProfit >= 0 ? 'text-emerald-600' : 'text-rose-600'
+                    }`}
+                  >
+                    {unitProfit >= 0 ? '+' : ''}
+                    {formatCurrency(unitProfit, currency)} ({profitability.nominalMarginPct.toFixed(1)}%)
+                  </span>
+                </div>
+                {profitability.replacementCostLocal !== null && (
+                  <span className="text-[11px] font-semibold text-slate-500">
+                    Ref. reposición USDT: {localSymbol} {formatRateNumber(usdtRate)}
+                  </span>
+                )}
+              </div>
+
+              {profitability.hasDualSpread && costVal > 0 && (
+                <div
+                  className={`rounded-lg border px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                    profitability.realProfitUsdAtBcv <= 0
+                      ? 'border-rose-200 bg-rose-50/80 text-rose-800'
+                      : profitability.realMarginPctAtBcv < 10
+                      ? 'border-amber-200 bg-amber-50/80 text-amber-900'
+                      : 'border-emerald-200 bg-emerald-50/70 text-emerald-900'
                   }`}
                 >
-                  {unitProfit >= 0 ? '+' : ''}
-                  {formatCurrency(unitProfit, currency)}
-                </span>
-              </div>
-              {dualSalePreview && (
-                <span className="font-semibold text-indigo-700">
-                  Precio en moneda secundaria: {dualSalePreview}
-                </span>
+                  <div className="space-y-0.5">
+                    <p className="font-bold">
+                      Rentabilidad real cobrando a BCV (reposición a USDT):{' '}
+                      <span>
+                        {profitability.realProfitUsdAtBcv >= 0 ? '+' : ''}
+                        {formatCurrency(profitability.realProfitUsdAtBcv, currency)} (
+                        {profitability.realMarginPctAtBcv.toFixed(1)}%)
+                      </span>
+                    </p>
+                    <p className="text-[11px] opacity-85">
+                      Al cobrar {formatLocalAmount(saleVal, bcvRate, localSymbol)} a BCV ({formatRateNumber(bcvRate)}) y reponer a USDT ({formatRateNumber(usdtRate)}), recibes{' '}
+                      <strong>{formatCurrency(profitability.realCollectedUsdtAtBcv, currency)}</strong> reales.
+                    </p>
+                  </div>
+
+                  {usdtRate > bcvRate &&
+                    profitability.suggestedBcvSaleUsd > saleVal + 0.01 &&
+                    marginVal > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleProtectBcvMargin}
+                        className="shrink-0 rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-indigo-700 hover:bg-indigo-50 transition shadow-2xs"
+                      >
+                        Proteger margen ({formatCurrency(profitability.suggestedBcvSaleUsd, currency)})
+                      </button>
+                    )}
+                </div>
               )}
             </div>
 

@@ -23,13 +23,18 @@ import { toast } from 'sonner';
 import { useApp } from '@/context/AppContext';
 import { BarcodeScannerModal } from '@/components/BarcodeScannerModal';
 import { ReceiptModal } from '@/components/ReceiptModal';
-import { CartItem, PaymentMethod, Product, Sale } from '@/types/database';
+import { CartItem, PaymentMethod, Product, RateType, Sale } from '@/types/database';
 import {
   formatCurrency,
-  formatSecondaryCurrency,
+  formatLocalAmount,
+  formatRateNumber,
   formatStock,
+  getEffectiveStoreRate,
   getEffectiveUnitPrice,
+  getLocalCurrencySymbol,
+  getStoreRate,
   isDecimalUnit,
+  RATE_TYPE_SHORT,
   roundMoney,
 } from '@/utils/format';
 
@@ -48,6 +53,10 @@ export function PosPage() {
   const [scannerOpen, setScannerOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
+  const [selectedRateType, setSelectedRateType] = useState<RateType>(
+    store?.default_pos_rate_type || 'bcv'
+  );
+  const [cashInputCurrency, setCashInputCurrency] = useState<'usd' | 'local'>('usd');
   const [amountReceived, setAmountReceived] = useState<string>('');
   const [processingSale, setProcessingSale] = useState(false);
   const [completedSale, setCompletedSale] = useState<Sale | null>(null);
@@ -55,6 +64,20 @@ export function PosPage() {
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const currency = store?.currency_symbol || '$';
+  const localSymbol = getLocalCurrencySymbol(store);
+  const bcvRate = getStoreRate(store, 'bcv');
+  const usdtRate = getStoreRate(store, 'usdt');
+  const { rateType: effectiveRateType, rate: activeRate } = getEffectiveStoreRate(
+    store,
+    selectedRateType
+  );
+
+  // Sync default POS rate when store preference changes (outside checkout)
+  useEffect(() => {
+    if (store?.default_pos_rate_type && !checkoutOpen) {
+      setSelectedRateType(store.default_pos_rate_type);
+    }
+  }, [store?.default_pos_rate_type, checkoutOpen]);
 
   // Keep autofocus on search for USB barcode scanner
   useEffect(() => {
@@ -187,6 +210,7 @@ export function PosPage() {
       return;
     }
     setPaymentMethod('cash');
+    setCashInputCurrency('usd');
     setAmountReceived(cartSummary.total.toFixed(2));
     setCheckoutOpen(true);
   };
@@ -197,6 +221,7 @@ export function PosPage() {
       if (e.key === 'F9' && cart.length > 0 && !checkoutOpen) {
         e.preventDefault();
         setPaymentMethod('cash');
+        setCashInputCurrency('usd');
         setAmountReceived(cartSummary.total.toFixed(2));
         setCheckoutOpen(true);
       }
@@ -206,10 +231,52 @@ export function PosPage() {
   }, [cart.length, checkoutOpen, cartSummary.total]);
 
   const selectedCustomer = customers.find((c) => c.id === selectedCustomerId) || null;
-  const receivedNum = parseFloat(amountReceived) || 0;
-  const changeAmount = roundMoney(Math.max(0, receivedNum - cartSummary.total));
-  const secondaryTotal = formatSecondaryCurrency(cartSummary.total, store);
-  const secondaryChange = formatSecondaryCurrency(changeAmount, store);
+  const localTotalNum = activeRate > 0 ? roundMoney(cartSummary.total * activeRate) : null;
+  const secondaryTotal =
+    localTotalNum !== null ? formatCurrency(localTotalNum, localSymbol) : null;
+
+  const rawReceived = parseFloat(amountReceived) || 0;
+  const receivedUsd =
+    cashInputCurrency === 'local' && activeRate > 0
+      ? roundMoney(rawReceived / activeRate)
+      : roundMoney(rawReceived);
+  const isCashSufficient =
+    cashInputCurrency === 'local' && localTotalNum !== null
+      ? rawReceived + 0.005 >= localTotalNum
+      : receivedUsd + 0.005 >= cartSummary.total;
+  const changeAmountUsd = roundMoney(Math.max(0, receivedUsd - cartSummary.total));
+  const changeAmountLocal =
+    activeRate > 0
+      ? cashInputCurrency === 'local' && localTotalNum !== null
+        ? roundMoney(Math.max(0, rawReceived - localTotalNum))
+        : roundMoney(changeAmountUsd * activeRate)
+      : null;
+  const secondaryChange =
+    changeAmountLocal !== null ? formatCurrency(changeAmountLocal, localSymbol) : null;
+
+  const handleSelectCheckoutRate = (nextType: RateType) => {
+    const nextRateInfo = getEffectiveStoreRate(store, nextType);
+    const prevLocalExact = localTotalNum;
+    setSelectedRateType(nextType);
+    if (
+      cashInputCurrency === 'local' &&
+      nextRateInfo.rate > 0 &&
+      prevLocalExact !== null &&
+      Math.abs(rawReceived - prevLocalExact) < 0.02
+    ) {
+      setAmountReceived(roundMoney(cartSummary.total * nextRateInfo.rate).toFixed(2));
+    }
+  };
+
+  const handleSwitchCashCurrency = (nextCurr: 'usd' | 'local') => {
+    if (nextCurr === cashInputCurrency) return;
+    setCashInputCurrency(nextCurr);
+    if (nextCurr === 'local' && localTotalNum !== null) {
+      setAmountReceived(localTotalNum.toFixed(2));
+    } else {
+      setAmountReceived(cartSummary.total.toFixed(2));
+    }
+  };
 
   const creditProjectedDebt = selectedCustomer
     ? roundMoney(selectedCustomer.current_debt + cartSummary.total)
@@ -221,7 +288,7 @@ export function PosPage() {
 
   const handleConfirmSale = async () => {
     if (cart.length === 0) return;
-    if (paymentMethod === 'cash' && receivedNum < cartSummary.total) {
+    if (paymentMethod === 'cash' && !isCashSufficient) {
       toast.error('El monto recibido en efectivo es menor al total a pagar.');
       return;
     }
@@ -243,8 +310,12 @@ export function PosPage() {
         discount: cartSummary.discountAmount,
         total: cartSummary.total,
         paymentMethod,
-        amountReceived: paymentMethod === 'cash' ? roundMoney(receivedNum) : null,
-        changeAmount: paymentMethod === 'cash' ? changeAmount : null,
+        amountReceived: paymentMethod === 'cash' ? receivedUsd : null,
+        changeAmount: paymentMethod === 'cash' ? changeAmountUsd : null,
+        appliedRateType: activeRate > 0 ? effectiveRateType : null,
+        appliedExchangeRate: activeRate > 0 ? activeRate : null,
+        localCurrencySymbol: activeRate > 0 ? localSymbol : null,
+        localTotal: localTotalNum,
       });
 
       setCompletedSaleCustomerId(selectedCustomerId || null);
@@ -253,6 +324,8 @@ export function PosPage() {
       setCart([]);
       setDiscountInput('');
       setSelectedCustomerId('');
+      setCashInputCurrency('usd');
+      setSelectedRateType(store?.default_pos_rate_type || 'bcv');
       setMobileTab('catalog');
       toast.success(`Venta ${sale.sale_number} registrada con éxito.`);
     } catch (err) {
@@ -289,10 +362,33 @@ export function PosPage() {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {store?.secondary_currency_symbol && store.exchange_rate && store.exchange_rate > 0 && (
-            <div className="hidden md:flex items-center gap-1.5 rounded-lg bg-indigo-50 border border-indigo-100 px-3 py-1.5 text-xs font-bold text-indigo-700">
-              <ArrowLeftRight className="h-3.5 w-3.5" />
-              1 {currency} = {store.exchange_rate} {store.secondary_currency_symbol}
+          {(bcvRate > 0 || usdtRate > 0) && (
+            <div className="hidden md:inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 text-xs font-bold">
+              <ArrowLeftRight className="ml-1.5 h-3.5 w-3.5 text-slate-400" />
+              <button
+                type="button"
+                disabled={bcvRate <= 0}
+                onClick={() => handleSelectCheckoutRate('bcv')}
+                className={`rounded-lg px-2.5 py-1 transition disabled:opacity-40 ${
+                  effectiveRateType === 'bcv'
+                    ? 'bg-indigo-600 text-white shadow-2xs'
+                    : 'text-slate-600 hover:bg-white'
+                }`}
+              >
+                BCV {bcvRate > 0 ? formatRateNumber(bcvRate) : '--'}
+              </button>
+              <button
+                type="button"
+                disabled={usdtRate <= 0}
+                onClick={() => handleSelectCheckoutRate('usdt')}
+                className={`rounded-lg px-2.5 py-1 transition disabled:opacity-40 ${
+                  effectiveRateType === 'usdt'
+                    ? 'bg-emerald-600 text-white shadow-2xs'
+                    : 'text-slate-600 hover:bg-white'
+                }`}
+              >
+                USDT {usdtRate > 0 ? formatRateNumber(usdtRate) : '--'}
+              </button>
             </div>
           )}
 
@@ -419,7 +515,7 @@ export function PosPage() {
                   const inCartQty = cartMap.get(prod.id) || 0;
                   const outOfStock = prod.current_stock <= 0;
                   const lowStock = !outOfStock && prod.current_stock <= prod.min_stock;
-                  const dual = formatSecondaryCurrency(prod.sale_price, store);
+                  const dual = formatLocalAmount(prod.sale_price, activeRate, localSymbol);
 
                   return (
                     <button
@@ -681,13 +777,48 @@ export function PosPage() {
                 </div>
               )}
               <div className="flex items-baseline justify-between pt-1.5 border-t border-slate-200">
-                <span className="text-sm font-bold text-slate-900">Total a Pagar</span>
+                <div>
+                  <span className="text-sm font-bold text-slate-900">Total a Pagar</span>
+                  {activeRate > 0 && (
+                    <div className="mt-1 inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[10px] font-bold">
+                      <button
+                        type="button"
+                        disabled={bcvRate <= 0}
+                        onClick={() => handleSelectCheckoutRate('bcv')}
+                        className={`rounded-md px-2 py-0.5 transition disabled:opacity-40 ${
+                          effectiveRateType === 'bcv'
+                            ? 'bg-indigo-600 text-white'
+                            : 'text-slate-500 hover:text-slate-800'
+                        }`}
+                      >
+                        BCV
+                      </button>
+                      <button
+                        type="button"
+                        disabled={usdtRate <= 0}
+                        onClick={() => handleSelectCheckoutRate('usdt')}
+                        className={`rounded-md px-2 py-0.5 transition disabled:opacity-40 ${
+                          effectiveRateType === 'usdt'
+                            ? 'bg-emerald-600 text-white'
+                            : 'text-slate-500 hover:text-slate-800'
+                        }`}
+                      >
+                        USDT
+                      </button>
+                    </div>
+                  )}
+                </div>
                 <div className="text-right">
                   <p className="text-xl font-extrabold text-indigo-700">
                     {formatCurrency(cartSummary.total, currency)}
                   </p>
                   {secondaryTotal && (
-                    <p className="text-xs font-bold text-slate-500">≈ {secondaryTotal}</p>
+                    <p className="text-xs font-bold text-slate-600">
+                      ≈ {secondaryTotal}{' '}
+                      <span className="text-[10px] font-semibold text-slate-400">
+                        ({RATE_TYPE_SHORT[effectiveRateType]})
+                      </span>
+                    </p>
                   )}
                 </div>
               </div>
@@ -723,18 +854,92 @@ export function PosPage() {
               </button>
             </div>
 
-            <div className="p-6 space-y-5">
+            <div className="p-6 space-y-4">
+              {/* Quick Dual-Rate Switcher in Checkout */}
+              {(bcvRate > 0 || usdtRate > 0) && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    <span>Tasa de Cobro en esta Venta</span>
+                    <span className="text-indigo-600">Recalcula al instante</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={bcvRate <= 0}
+                      onClick={() => handleSelectCheckoutRate('bcv')}
+                      className={`rounded-xl border p-2.5 text-left transition disabled:opacity-45 ${
+                        effectiveRateType === 'bcv'
+                          ? 'border-indigo-600 bg-indigo-50 ring-2 ring-indigo-500/20'
+                          : 'border-slate-200 bg-white hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-extrabold text-indigo-900">Tasa BCV</span>
+                        <span className="text-xs font-extrabold text-indigo-700">
+                          {localSymbol} {bcvRate > 0 ? formatRateNumber(bcvRate) : '0,00'}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[10px] text-slate-500">
+                        Punto, Pago Móvil o Transf.
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={usdtRate <= 0}
+                      onClick={() => handleSelectCheckoutRate('usdt')}
+                      className={`rounded-xl border p-2.5 text-left transition disabled:opacity-45 ${
+                        effectiveRateType === 'usdt'
+                          ? 'border-emerald-600 bg-emerald-50 ring-2 ring-emerald-500/20'
+                          : 'border-slate-200 bg-white hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-extrabold text-emerald-900">Tasa USDT</span>
+                        <span className="text-xs font-extrabold text-emerald-700">
+                          {localSymbol} {usdtRate > 0 ? formatRateNumber(usdtRate) : '0,00'}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[10px] text-slate-500">
+                        Efectivo o pagos digitales
+                      </p>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Big Total Banner */}
-              <div className="rounded-2xl bg-indigo-50 border border-indigo-100 p-4 text-center">
-                <p className="text-xs font-semibold uppercase tracking-wider text-indigo-600">
+              <div
+                className={`rounded-2xl border p-4 text-center ${
+                  effectiveRateType === 'usdt'
+                    ? 'bg-emerald-50/70 border-emerald-200'
+                    : 'bg-indigo-50 border-indigo-100'
+                }`}
+              >
+                <p
+                  className={`text-xs font-semibold uppercase tracking-wider ${
+                    effectiveRateType === 'usdt' ? 'text-emerald-700' : 'text-indigo-600'
+                  }`}
+                >
                   Total a Cobrar
                 </p>
-                <p className="mt-1 text-3xl font-extrabold text-indigo-900">
+                <p
+                  className={`mt-1 text-3xl font-extrabold ${
+                    effectiveRateType === 'usdt' ? 'text-emerald-950' : 'text-indigo-900'
+                  }`}
+                >
                   {formatCurrency(cartSummary.total, currency)}
                 </p>
                 {secondaryTotal && (
-                  <p className="mt-0.5 text-sm font-bold text-indigo-600">
-                    Equivalente: {secondaryTotal}
+                  <p
+                    className={`mt-1 text-base font-extrabold ${
+                      effectiveRateType === 'usdt' ? 'text-emerald-700' : 'text-indigo-700'
+                    }`}
+                  >
+                    {secondaryTotal}{' '}
+                    <span className="text-xs font-semibold opacity-80">
+                      ({RATE_TYPE_SHORT[effectiveRateType]}: {localSymbol} {formatRateNumber(activeRate)})
+                    </span>
                   </p>
                 )}
               </div>
@@ -771,9 +976,37 @@ export function PosPage() {
               {paymentMethod === 'cash' && (
                 <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Monto recibido ({currency})
-                    </label>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-xs font-semibold text-slate-700">
+                        Monto recibido ({cashInputCurrency === 'local' ? localSymbol : currency})
+                      </label>
+                      {activeRate > 0 && (
+                        <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-bold">
+                          <button
+                            type="button"
+                            onClick={() => handleSwitchCashCurrency('usd')}
+                            className={`rounded-md px-2 py-0.5 ${
+                              cashInputCurrency === 'usd'
+                                ? 'bg-indigo-600 text-white'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            {currency}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSwitchCashCurrency('local')}
+                            className={`rounded-md px-2 py-0.5 ${
+                              cashInputCurrency === 'local'
+                                ? 'bg-indigo-600 text-white'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            {localSymbol}
+                          </button>
+                        </div>
+                      )}
+                    </div>
                     <input
                       type="number"
                       step="0.01"
@@ -786,42 +1019,74 @@ export function PosPage() {
                   </div>
 
                   {/* Quick bill pills */}
-                  <div className="flex flex-wrap gap-1.5">
-                    {[
-                      cartSummary.total,
-                      Math.ceil(cartSummary.total / 5) * 5,
-                      Math.ceil(cartSummary.total / 10) * 10,
-                      Math.ceil(cartSummary.total / 20) * 20,
-                      Math.ceil(cartSummary.total / 50) * 50,
-                    ]
-                      .filter((v, idx, arr) => v >= cartSummary.total && arr.indexOf(v) === idx)
-                      .slice(0, 4)
-                      .map((val) => (
-                        <button
-                          key={val}
-                          type="button"
-                          onClick={() => setAmountReceived(val.toFixed(2))}
-                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:border-indigo-300 hover:text-indigo-700"
-                        >
-                          {val === cartSummary.total ? 'Exacto' : formatCurrency(val, currency)}
-                        </button>
-                      ))}
-                  </div>
+                  {cashInputCurrency === 'usd' ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        cartSummary.total,
+                        Math.ceil(cartSummary.total / 5) * 5,
+                        Math.ceil(cartSummary.total / 10) * 10,
+                        Math.ceil(cartSummary.total / 20) * 20,
+                        Math.ceil(cartSummary.total / 50) * 50,
+                      ]
+                        .filter((v, idx, arr) => v >= cartSummary.total && arr.indexOf(v) === idx)
+                        .slice(0, 4)
+                        .map((val) => (
+                          <button
+                            key={val}
+                            type="button"
+                            onClick={() => setAmountReceived(val.toFixed(2))}
+                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:border-indigo-300 hover:text-indigo-700"
+                          >
+                            {val === cartSummary.total ? 'Exacto' : formatCurrency(val, currency)}
+                          </button>
+                        ))}
+                    </div>
+                  ) : (
+                    localTotalNum !== null && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {[
+                          localTotalNum,
+                          Math.ceil(localTotalNum / 50) * 50,
+                          Math.ceil(localTotalNum / 100) * 100,
+                          Math.ceil(localTotalNum / 500) * 500,
+                        ]
+                          .filter((v, idx, arr) => v >= localTotalNum && arr.indexOf(v) === idx)
+                          .slice(0, 4)
+                          .map((val) => (
+                            <button
+                              key={val}
+                              type="button"
+                              onClick={() => setAmountReceived(val.toFixed(2))}
+                              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:border-indigo-300 hover:text-indigo-700"
+                            >
+                              {val === localTotalNum ? 'Exacto' : formatCurrency(val, localSymbol)}
+                            </button>
+                          ))}
+                      </div>
+                    )
+                  )}
 
                   <div className="flex items-center justify-between border-t border-slate-200 pt-2.5">
                     <span className="text-xs font-semibold text-slate-600">Vuelto / Cambio:</span>
                     <div className="text-right">
                       <span
                         className={`text-base font-extrabold ${
-                          receivedNum < cartSummary.total ? 'text-rose-600' : 'text-emerald-600'
+                          !isCashSufficient ? 'text-rose-600' : 'text-emerald-600'
                         }`}
                       >
-                        {receivedNum < cartSummary.total
-                          ? `Faltan ${formatCurrency(cartSummary.total - receivedNum, currency)}`
-                          : formatCurrency(changeAmount, currency)}
+                        {!isCashSufficient
+                          ? cashInputCurrency === 'local' && localTotalNum !== null
+                            ? `Faltan ${formatCurrency(roundMoney(localTotalNum - rawReceived), localSymbol)}`
+                            : `Faltan ${formatCurrency(roundMoney(cartSummary.total - receivedUsd), currency)}`
+                          : formatCurrency(changeAmountUsd, currency)}
                       </span>
-                      {receivedNum >= cartSummary.total && secondaryChange && changeAmount > 0 && (
-                        <p className="text-[11px] font-semibold text-slate-500">≈ {secondaryChange}</p>
+                      {isCashSufficient && secondaryChange && changeAmountUsd > 0 && (
+                        <p className="text-xs font-bold text-slate-600">
+                          ≈ {secondaryChange}{' '}
+                          <span className="text-[10px] font-medium text-slate-400">
+                            ({RATE_TYPE_SHORT[effectiveRateType]})
+                          </span>
+                        </p>
                       )}
                     </div>
                   </div>
@@ -895,7 +1160,7 @@ export function PosPage() {
                 type="button"
                 disabled={
                   processingSale ||
-                  (paymentMethod === 'cash' && receivedNum < cartSummary.total) ||
+                  (paymentMethod === 'cash' && !isCashSufficient) ||
                   (paymentMethod === 'credit' && !selectedCustomerId)
                 }
                 onClick={handleConfirmSale}

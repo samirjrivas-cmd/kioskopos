@@ -3,8 +3,13 @@ import { Customer, Sale, Store } from '@/types/database';
 import {
   formatCurrency,
   formatDateTime,
+  formatLocalAmount,
+  formatRateNumber,
   formatSecondaryCurrency,
+  getLocalCurrencySymbol,
   PAYMENT_METHOD_LABELS,
+  RATE_TYPE_SHORT,
+  roundMoney,
 } from '@/utils/format';
 
 interface ReceiptModalProps {
@@ -24,7 +29,34 @@ export function ReceiptModal({
 }: ReceiptModalProps) {
   if (!sale || !store) return null;
 
-  const secondaryTotal = formatSecondaryCurrency(sale.total, store);
+  const localSymbol = sale.local_currency_symbol || getLocalCurrencySymbol(store);
+  const appliedRate =
+    sale.applied_exchange_rate && sale.applied_exchange_rate > 0
+      ? sale.applied_exchange_rate
+      : null;
+  const appliedRateType = sale.applied_rate_type || null;
+  const appliedRateLabel = appliedRateType
+    ? RATE_TYPE_SHORT[appliedRateType]
+    : null;
+
+  const secondaryTotal =
+    sale.local_total !== null && sale.local_total !== undefined && sale.local_total > 0
+      ? formatCurrency(sale.local_total, localSymbol)
+      : appliedRate
+      ? formatCurrency(roundMoney(sale.total * appliedRate), localSymbol)
+      : formatSecondaryCurrency(sale.total, store);
+
+  const changeLocal =
+    sale.payment_method === 'cash' && (sale.change_amount || 0) > 0 && appliedRate
+      ? formatLocalAmount(sale.change_amount || 0, appliedRate, localSymbol)
+      : null;
+
+  const rateDetailText =
+    appliedRate && appliedRateLabel
+      ? `${appliedRateLabel} (1 ${store.currency_symbol} = ${localSymbol} ${formatRateNumber(appliedRate)})`
+      : appliedRate
+      ? `1 ${store.currency_symbol} = ${localSymbol} ${formatRateNumber(appliedRate)}`
+      : null;
 
   const handlePrint = () => {
     window.print();
@@ -40,6 +72,7 @@ export function ReceiptModal({
       `*Fecha:* ${formatDateTime(sale.created_at)}`,
       `*Cliente:* ${customer ? customer.name : 'Cliente General'}`,
       `*Pago:* ${PAYMENT_METHOD_LABELS[sale.payment_method]}`,
+      rateDetailText ? `*Tasa aplicada:* ${rateDetailText}` : '',
       `--------------------------`,
       ...(sale.items || []).map(
         (it) =>
@@ -49,9 +82,9 @@ export function ReceiptModal({
       sale.discount > 0 ? `Subtotal: ${formatCurrency(sale.subtotal, store.currency_symbol)}` : '',
       sale.discount > 0 ? `Descuento: -${formatCurrency(sale.discount, store.currency_symbol)}` : '',
       `*TOTAL: ${formatCurrency(sale.total, store.currency_symbol)}*`,
-      secondaryTotal ? `Equivalente: ${secondaryTotal}` : '',
+      secondaryTotal ? `*Equivalente (${localSymbol}):* ${secondaryTotal}` : '',
       sale.payment_method === 'cash' && sale.amount_received
-        ? `Recibido: ${formatCurrency(sale.amount_received, store.currency_symbol)} | Vuelto: ${formatCurrency(sale.change_amount || 0, store.currency_symbol)}`
+        ? `Recibido: ${formatCurrency(sale.amount_received, store.currency_symbol)} | Vuelto: ${formatCurrency(sale.change_amount || 0, store.currency_symbol)}${changeLocal ? ` (${changeLocal})` : ''}`
         : '',
       `--------------------------`,
       store.receipt_footer || '¡Gracias por su compra!',
@@ -131,6 +164,15 @@ export function ReceiptModal({
                 <span className="text-slate-500">Pago:</span>
                 <span className="font-medium">{PAYMENT_METHOD_LABELS[sale.payment_method]}</span>
               </div>
+              {appliedRate && (
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Tasa aplicada:</span>
+                  <span className="font-bold text-slate-900">
+                    {appliedRateLabel ? `${appliedRateLabel} ` : ''}
+                    ({localSymbol} {formatRateNumber(appliedRate)})
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* Items */}
@@ -175,9 +217,19 @@ export function ReceiptModal({
                 <span>{formatCurrency(sale.total, store.currency_symbol)}</span>
               </div>
               {secondaryTotal && (
-                <div className="flex justify-between text-[11px] font-semibold text-slate-600">
-                  <span>Ref. ({store.secondary_currency_symbol}):</span>
+                <div className="flex justify-between text-[11px] font-bold text-slate-700">
+                  <span>
+                    Equiv. ({localSymbol}){appliedRateLabel ? ` [${appliedRateLabel}]` : ''}:
+                  </span>
                   <span>{secondaryTotal}</span>
+                </div>
+              )}
+              {appliedRate && (
+                <div className="flex justify-between text-[10px] text-slate-500">
+                  <span>Tasa {appliedRateLabel || 'aplicada'}:</span>
+                  <span>
+                    1 {store.currency_symbol} = {localSymbol} {formatRateNumber(appliedRate)}
+                  </span>
                 </div>
               )}
               {sale.payment_method === 'cash' &&
@@ -192,6 +244,12 @@ export function ReceiptModal({
                       <span>Vuelto:</span>
                       <span>{formatCurrency(sale.change_amount || 0, store.currency_symbol)}</span>
                     </div>
+                    {changeLocal && (
+                      <div className="flex justify-between text-[10px] text-slate-600">
+                        <span>Vuelto ({localSymbol}):</span>
+                        <span>{changeLocal}</span>
+                      </div>
+                    )}
                   </div>
                 )}
             </div>

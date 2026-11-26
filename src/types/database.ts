@@ -2,6 +2,7 @@ export type UnitType = 'unit' | 'box' | 'kg' | 'liter';
 export type MovementType = 'purchase' | 'sale' | 'loss' | 'adjustment';
 export type PaymentMethod = 'cash' | 'transfer' | 'card' | 'credit';
 export type SaleStatus = 'completed' | 'voided';
+export type RateType = 'bcv' | 'usdt';
 
 export interface AppUser {
   id: string;
@@ -20,6 +21,10 @@ export interface Store {
   currency_symbol: string;
   secondary_currency_symbol: string | null;
   exchange_rate: number | null;
+  bcv_rate: number;
+  usdt_rate: number;
+  rates_updated_at: string | null;
+  default_pos_rate_type: RateType;
   receipt_footer: string;
   created_at: string;
 }
@@ -108,6 +113,10 @@ export interface Sale {
   payment_method: PaymentMethod;
   amount_received?: number | null;
   change_amount?: number | null;
+  applied_rate_type?: RateType | null;
+  applied_exchange_rate?: number | null;
+  local_currency_symbol?: string | null;
+  local_total?: number | null;
   status: SaleStatus;
   created_at: string;
   items?: SaleItem[];

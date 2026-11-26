@@ -18,12 +18,16 @@ import {
 import { toast } from 'sonner';
 import { useApp } from '@/context/AppContext';
 import { TableSkeleton } from '@/components/Skeleton';
-import { Customer } from '@/types/database';
+import { Customer, RateType } from '@/types/database';
 import {
   formatCurrency,
   formatDateTime,
-  formatSecondaryCurrency,
+  formatLocalAmount,
+  formatRateNumber,
+  getLocalCurrencySymbol,
+  getStoreRate,
   PAYMENT_METHOD_LABELS,
+  RATE_TYPE_SHORT,
   roundMoney,
 } from '@/utils/format';
 
@@ -56,6 +60,7 @@ export function CustomersPage() {
   const [payingCustomer, setPayingCustomer] = useState<Customer | null>(null);
   const [payAmount, setPayAmount] = useState('');
   const [payMethod, setPayMethod] = useState<'cash' | 'transfer' | 'card'>('cash');
+  const [payRateType, setPayRateType] = useState<RateType>(store?.default_pos_rate_type || 'bcv');
   const [payNotes, setPayNotes] = useState('');
   const [savingPayment, setSavingPayment] = useState(false);
 
@@ -63,6 +68,9 @@ export function CustomersPage() {
   const [historyCustomer, setHistoryCustomer] = useState<Customer | null>(null);
 
   const currency = store?.currency_symbol || '$';
+  const localSymbol = getLocalCurrencySymbol(store);
+  const bcvRate = getStoreRate(store, 'bcv');
+  const usdtRate = getStoreRate(store, 'usdt');
 
   const summary = useMemo(() => {
     const debtors = customers.filter((c) => c.current_debt > 0);
@@ -161,6 +169,7 @@ export function CustomersPage() {
     setPayingCustomer(c);
     setPayAmount(c.current_debt.toFixed(2));
     setPayMethod('cash');
+    setPayRateType(store?.default_pos_rate_type || 'bcv');
     setPayNotes('');
   };
 
@@ -178,7 +187,17 @@ export function CustomersPage() {
     }
     setSavingPayment(true);
     try {
-      await recordCustomerPayment(payingCustomer, amt, payMethod, payNotes);
+      const selectedRate = payRateType === 'usdt' ? usdtRate : bcvRate;
+      const rateNoteSuffix =
+        selectedRate > 0
+          ? `Tasa ${RATE_TYPE_SHORT[payRateType]}: ${localSymbol} ${formatRateNumber(selectedRate)} (${formatCurrency(
+              roundMoney(amt * selectedRate),
+              localSymbol
+            )})`
+          : '';
+      const combinedNotes = [payNotes.trim(), rateNoteSuffix].filter(Boolean).join(' · ');
+
+      await recordCustomerPayment(payingCustomer, amt, payMethod, combinedNotes);
       toast.success(`Abono de ${formatCurrency(amt, currency)} registrado.`);
       setPayingCustomer(null);
     } catch (err) {
@@ -220,7 +239,11 @@ export function CustomersPage() {
 
   if (dataLoading) return <TableSkeleton rows={5} />;
 
-  const totalReceivableDual = formatSecondaryCurrency(summary.totalReceivable, store);
+  const totalReceivableBcv = formatLocalAmount(summary.totalReceivable, bcvRate, localSymbol);
+  const totalReceivableUsdt = formatLocalAmount(summary.totalReceivable, usdtRate, localSymbol);
+  const payAmountNum = parseFloat(payAmount) || 0;
+  const activePayRate = payRateType === 'usdt' ? (usdtRate > 0 ? usdtRate : bcvRate) : (bcvRate > 0 ? bcvRate : usdtRate);
+  const payLocalEquivalent = formatLocalAmount(payAmountNum, activePayRate, localSymbol);
 
   return (
     <div className="space-y-6">
@@ -273,8 +296,15 @@ export function CustomersPage() {
           <p className="mt-2 text-2xl font-extrabold text-rose-600">
             {formatCurrency(summary.totalReceivable, currency)}
           </p>
-          {totalReceivableDual && (
-            <p className="text-xs font-semibold text-rose-500 mt-0.5">≈ {totalReceivableDual}</p>
+          {(totalReceivableBcv || totalReceivableUsdt) && (
+            <div className="mt-1 flex flex-wrap gap-x-2 text-[11px] font-semibold">
+              {totalReceivableBcv && (
+                <span className="text-indigo-600">BCV: {totalReceivableBcv}</span>
+              )}
+              {totalReceivableUsdt && (
+                <span className="text-emerald-700">USDT: {totalReceivableUsdt}</span>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -330,7 +360,8 @@ export function CustomersPage() {
             const hasDebt = c.current_debt > 0;
             const limitPct =
               c.credit_limit > 0 ? Math.min(100, Math.round((c.current_debt / c.credit_limit) * 100)) : 0;
-            const dualDebt = formatSecondaryCurrency(c.current_debt, store);
+            const debtBcv = formatLocalAmount(c.current_debt, bcvRate, localSymbol);
+            const debtUsdt = formatLocalAmount(c.current_debt, usdtRate, localSymbol);
 
             return (
               <div
@@ -377,8 +408,11 @@ export function CustomersPage() {
                         >
                           {formatCurrency(c.current_debt, currency)}
                         </span>
-                        {hasDebt && dualDebt && (
-                          <p className="text-[11px] font-medium text-slate-500">≈ {dualDebt}</p>
+                        {hasDebt && (debtBcv || debtUsdt) && (
+                          <div className="mt-0.5 space-y-0.5 text-[10px] font-semibold">
+                            {debtBcv && <p className="text-indigo-600">BCV: {debtBcv}</p>}
+                            {debtUsdt && <p className="text-emerald-700">USDT: {debtUsdt}</p>}
+                          </div>
                         )}
                       </div>
                     </div>
@@ -588,6 +622,51 @@ export function CustomersPage() {
                   onChange={(e) => setPayAmount(e.target.value)}
                   className="input-field text-lg font-extrabold text-emerald-700"
                 />
+                {(bcvRate > 0 || usdtRate > 0) && (
+                  <div className="mt-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-slate-600">
+                        Tasa de referencia para cobro:
+                      </span>
+                      <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-bold">
+                        <button
+                          type="button"
+                          disabled={bcvRate <= 0}
+                          onClick={() => setPayRateType('bcv')}
+                          className={`rounded-md px-2 py-0.5 disabled:opacity-40 ${
+                            payRateType === 'bcv'
+                              ? 'bg-indigo-600 text-white'
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          BCV
+                        </button>
+                        <button
+                          type="button"
+                          disabled={usdtRate <= 0}
+                          onClick={() => setPayRateType('usdt')}
+                          className={`rounded-md px-2 py-0.5 disabled:opacity-40 ${
+                            payRateType === 'usdt'
+                              ? 'bg-emerald-600 text-white'
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          USDT
+                        </button>
+                      </div>
+                    </div>
+                    {payLocalEquivalent && (
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-slate-500">
+                          Equivalente ({RATE_TYPE_SHORT[payRateType]} {formatRateNumber(activePayRate)}):
+                        </span>
+                        <span className="font-extrabold text-indigo-700">
+                          {payLocalEquivalent}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div>
