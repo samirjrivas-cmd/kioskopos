@@ -1,0 +1,76 @@
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { Toaster } from 'sonner';
+import { AppProvider, useApp } from '@/context/AppContext';
+import { Layout } from '@/components/Layout';
+import { AuthPage } from '@/pages/AuthPage';
+import { OnboardingPage } from '@/pages/OnboardingPage';
+import { DashboardPage } from '@/pages/DashboardPage';
+import { PosPage } from '@/pages/PosPage';
+import { CatalogPage } from '@/pages/CatalogPage';
+import { ProductFormPage } from '@/pages/ProductFormPage';
+import { SalesHistoryPage } from '@/pages/SalesHistoryPage';
+import { CustomersPage } from '@/pages/CustomersPage';
+import { SettingsPage } from '@/pages/SettingsPage';
+
+function AppRoutes() {
+  const { user, store, authLoading, dataLoading } = useApp();
+
+  if (authLoading || (user && !store && dataLoading)) {
+    return (
+      <div className="flex h-screen w-full items-center justify-center bg-[#F8FAFC]">
+        <div className="flex flex-col items-center gap-3">
+          <div className="h-10 w-10 animate-spin rounded-full border-4 border-indigo-200 border-t-indigo-600" />
+          <p className="text-sm font-medium text-slate-500">Cargando KioskoPOS...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Not signed in -> Auth screen
+  if (!user) {
+    return (
+      <Routes>
+        <Route path="/auth" element={<AuthPage />} />
+        <Route path="*" element={<Navigate to="/auth" replace />} />
+      </Routes>
+    );
+  }
+
+  // Signed in, but store not created yet -> Onboarding wizard
+  if (!store) {
+    return (
+      <Routes>
+        <Route path="/onboarding" element={<OnboardingPage />} />
+        <Route path="*" element={<Navigate to="/onboarding" replace />} />
+      </Routes>
+    );
+  }
+
+  // Signed in with configured store -> Full SaaS App
+  return (
+    <Layout>
+      <Routes>
+        <Route path="/" element={<DashboardPage />} />
+        <Route path="/pos" element={<PosPage />} />
+        <Route path="/catalogo" element={<CatalogPage />} />
+        <Route path="/catalogo/productos/nuevo" element={<ProductFormPage />} />
+        <Route path="/catalogo/productos/:id/editar" element={<ProductFormPage />} />
+        <Route path="/ventas" element={<SalesHistoryPage />} />
+        <Route path="/clientes" element={<CustomersPage />} />
+        <Route path="/configuracion" element={<SettingsPage />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </Layout>
+  );
+}
+
+export default function App() {
+  return (
+    <BrowserRouter>
+      <AppProvider>
+        <Toaster position="top-right" richColors closeButton />
+        <AppRoutes />
+      </AppProvider>
+    </BrowserRouter>
+  );
+}
