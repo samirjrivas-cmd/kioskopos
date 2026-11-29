@@ -31,6 +31,7 @@ import {
   roundMoney,
 } from '@/utils/format';
 import {
+  DEFAULT_MONTHLY_PRICE_USD,
   getSubscriptionState,
   OFFICIAL_PAGO_MOVIL,
   SUBSCRIPTION_PAYMENT_METHOD_LABELS,
@@ -49,7 +50,10 @@ export function SubscriptionPage() {
 
   const subState = getSubscriptionState(store);
   const bcvRate = getStoreRate(store, 'bcv');
-  const monthlyPriceUsd = store?.monthly_price_usd ?? 15;
+  const monthlyPriceUsd =
+    store?.monthly_price_usd && store.monthly_price_usd > 0
+      ? store.monthly_price_usd
+      : DEFAULT_MONTHLY_PRICE_USD;
   const monthlyPriceVes = bcvRate > 0 ? roundMoney(monthlyPriceUsd * bcvRate) : 0;
 
   const isTrialPending = store?.subscription_status === 'trial_pending';
@@ -463,7 +467,10 @@ export function SubscriptionPage() {
             </div>
             <p className="mt-1 text-[11px] text-slate-500">
               {monthlyPriceVes > 0
-                ? `Equivalente hoy a Tasa BCV: ${formatCurrency(monthlyPriceVes, 'Bs.')}`
+                ? `Equivalente hoy a Tasa BCV (${formatRateNumber(bcvRate)}): ${formatCurrency(
+                    monthlyPriceVes,
+                    'Bs.'
+                  )}`
                 : 'Extiende tu suscripción activa por 30 días adicionales.'}
             </p>
           </button>
@@ -544,7 +551,13 @@ export function SubscriptionPage() {
                     required
                     value={amountVes}
                     onChange={(e) => setAmountVes(e.target.value)}
-                    placeholder={paymentType === 'trial_1bs' ? '1.00' : 'Ej. 950.00'}
+                    placeholder={
+                      paymentType === 'trial_1bs'
+                        ? '1.00'
+                        : monthlyPriceVes > 0
+                        ? monthlyPriceVes.toFixed(2)
+                        : 'Ej. 250.00'
+                    }
                     className="input-field font-bold text-indigo-700"
                   />
                 </div>

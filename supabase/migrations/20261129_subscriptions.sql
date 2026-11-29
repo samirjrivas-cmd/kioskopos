@@ -12,7 +12,7 @@ alter table public.stores
   add column if not exists subscription_plan text not null default 'trial',
   add column if not exists trial_starts_at timestamptz,
   add column if not exists subscription_expires_at timestamptz,
-  add column if not exists monthly_price_usd numeric(10, 2) not null default 15.00;
+  add column if not exists monthly_price_usd numeric(10, 2) not null default 4.00;
 
 do $$
 begin

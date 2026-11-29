@@ -1304,7 +1304,7 @@ export async function fetchAdminSubscriptionsData(demoMode: boolean): Promise<{
     subscription_expires_at: raw.subscription_expires_at
       ? String(raw.subscription_expires_at)
       : null,
-    monthly_price_usd: Number(raw.monthly_price_usd || 15),
+    monthly_price_usd: Number(raw.monthly_price_usd || 4),
     created_at: String(raw.created_at || new Date().toISOString()),
   }));
 
@@ -1461,7 +1461,7 @@ function normalizeStore(raw: Record<string, unknown>): Store {
   const rawMonthlyPrice =
     raw.monthly_price_usd !== null && raw.monthly_price_usd !== undefined
       ? Number(raw.monthly_price_usd)
-      : 15;
+      : 4;
 
   return {
     id: String(raw.id),
@@ -1487,7 +1487,7 @@ function normalizeStore(raw: Record<string, unknown>): Store {
       ? String(raw.subscription_expires_at)
       : null,
     monthly_price_usd:
-      Number.isFinite(rawMonthlyPrice) && rawMonthlyPrice >= 0 ? rawMonthlyPrice : 15,
+      Number.isFinite(rawMonthlyPrice) && rawMonthlyPrice > 0 ? rawMonthlyPrice : 4,
     receipt_footer: String(raw.receipt_footer || '¡Gracias por su compra!'),
     created_at: String(raw.created_at || new Date().toISOString()),
   };

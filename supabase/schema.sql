@@ -29,7 +29,7 @@ create table if not exists public.stores (
   subscription_plan text not null default 'trial' check (subscription_plan in ('trial', 'mensual')),
   trial_starts_at timestamptz,
   subscription_expires_at timestamptz,
-  monthly_price_usd numeric(10, 2) not null default 15.00 check (monthly_price_usd >= 0),
+  monthly_price_usd numeric(10, 2) not null default 4.00 check (monthly_price_usd >= 0),
   receipt_footer text not null default '¡Gracias por su compra! Vuelva pronto.',
   created_at timestamptz not null default now()
 );

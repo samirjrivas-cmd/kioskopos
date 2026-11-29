@@ -141,7 +141,7 @@ export function OnboardingPage() {
           subscription_plan: 'trial',
           trial_starts_at: null,
           subscription_expires_at: null,
-          monthly_price_usd: 15,
+          monthly_price_usd: 4,
           receipt_footer: receiptFooter.trim() || '¡Gracias por su compra!',
         },
         loadDemoCatalog

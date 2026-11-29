@@ -6,6 +6,8 @@ import {
   SubscriptionStatus,
 } from '@/types/database';
 
+export const DEFAULT_MONTHLY_PRICE_USD = 4;
+
 export const OFFICIAL_PAGO_MOVIL = {
   bankName: 'Banco de Venezuela',
   bankCode: '0102',
