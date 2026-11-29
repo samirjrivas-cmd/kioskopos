@@ -1,7 +1,14 @@
 import { updateStoreRecord } from '@/lib/dataService';
 import { Store } from '@/types/database';
 
-const REQUEST_TIMEOUT_MS = 5000;
+const BCV_DIRECT_TIMEOUT_MS = 6000;
+const FALLBACK_TIMEOUT_MS = 5000;
+
+interface BcvDirectResponse {
+  bcv?: number | string | null;
+  fechaValor?: string;
+  source?: string;
+}
 
 interface DolarApiEntry {
   fuente?: string;
@@ -16,6 +23,7 @@ interface DolarApiEntry {
 export interface LiveExchangeRates {
   bcvRate: number | null;
   usdtRate: number | null;
+  bcvFechaValor: string | null;
   fetchedAt: string;
   sources: {
     bcv: string | null;
@@ -27,6 +35,7 @@ export interface ExchangeRateSyncResult {
   store: Store;
   bcvRate: number;
   usdtRate: number;
+  bcvFechaValor?: string | null;
   ratesUpdatedAt: string | null;
   bcvUpdated: boolean;
   usdtUpdated: boolean;
@@ -38,7 +47,16 @@ export interface ExchangeRateSyncResult {
 
 function parsePositiveRate(value: unknown): number | null {
   if (value === null || value === undefined || value === '') return null;
-  const num = typeof value === 'number' ? value : Number(String(value).replace(',', '.'));
+  let num: number;
+  if (typeof value === 'number') {
+    num = value;
+  } else {
+    const cleaned = String(value).trim().replace(/\s+/g, '');
+    const normalized = cleaned.includes(',')
+      ? cleaned.replace(/\./g, '').replace(',', '.')
+      : cleaned;
+    num = Number(normalized);
+  }
   if (!Number.isFinite(num) || num <= 0) return null;
   return Math.round(num * 10000) / 10000;
 }
@@ -53,7 +71,7 @@ function extractEntryRate(entry: DolarApiEntry | null | undefined): number | nul
   );
 }
 
-async function fetchJsonWithTimeout<T>(url: string, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T | null> {
+async function fetchJsonWithTimeout<T>(url: string, timeoutMs = FALLBACK_TIMEOUT_MS): Promise<T | null> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
 
@@ -66,6 +84,12 @@ async function fetchJsonWithTimeout<T>(url: string, timeoutMs = REQUEST_TIMEOUT_
     });
 
     if (!response.ok) return null;
+
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    if (contentType && !contentType.includes('json')) {
+      return null;
+    }
+
     return (await response.json()) as T;
   } catch {
     return null;
@@ -74,119 +98,89 @@ async function fetchJsonWithTimeout<T>(url: string, timeoutMs = REQUEST_TIMEOUT_
   }
 }
 
+async function fetchBcvRate(): Promise<{
+  rate: number | null;
+  source: string | null;
+  fechaValor: string | null;
+}> {
+  // 1. Fuente primaria: Serverless Function en Vercel directo a bcv.org.ve (sin caché)
+  const direct = await fetchJsonWithTimeout<BcvDirectResponse>(
+    `/api/bcv-rate?t=${Date.now()}`,
+    BCV_DIRECT_TIMEOUT_MS
+  );
+  const directRate = parsePositiveRate(direct?.bcv);
+  if (directRate !== null) {
+    return {
+      rate: directRate,
+      source: direct?.source || 'bcv-direct',
+      fechaValor: direct?.fechaValor?.trim() || null,
+    };
+  }
+
+  // 2. Respaldo para desarrollo local o caída temporal de bcv.org.ve
+  const oficial = await fetchJsonWithTimeout<DolarApiEntry>(
+    `https://ve.dolarapi.com/v1/dolares/oficial?t=${Date.now()}`,
+    FALLBACK_TIMEOUT_MS
+  );
+  const fallbackRate = extractEntryRate(oficial);
+  if (fallbackRate !== null) {
+    return {
+      rate: fallbackRate,
+      source: 'DolarApi Oficial',
+      fechaValor: null,
+    };
+  }
+
+  return { rate: null, source: null, fechaValor: null };
+}
+
+async function fetchUsdtRate(): Promise<{ rate: number | null; source: string | null }> {
+  // 1. Fuente primaria USDT / paralelo
+  const paralelo = await fetchJsonWithTimeout<DolarApiEntry>(
+    `https://ve.dolarapi.com/v1/dolares/paralelo?t=${Date.now()}`,
+    FALLBACK_TIMEOUT_MS
+  );
+  const parsedParalelo = extractEntryRate(paralelo);
+  if (parsedParalelo !== null) {
+    return { rate: parsedParalelo, source: 'DolarApi Paralelo' };
+  }
+
+  // 2. Respaldo sin CORS para tasa de mercado / USDT: Yadio
+  const yadio = await fetchJsonWithTimeout<{ USD?: { VES?: number | string } }>(
+    `https://api.yadio.io/exrates/USD?t=${Date.now()}`,
+    FALLBACK_TIMEOUT_MS
+  );
+  const parsedYadio = parsePositiveRate(yadio?.USD?.VES);
+  if (parsedYadio !== null) {
+    return { rate: parsedYadio, source: 'Yadio (Mercado/USDT)' };
+  }
+
+  return { rate: null, source: null };
+}
+
 /**
- * Consulta APIs públicas sin CORS (DolarApi Venezuela + respaldo Yadio) con timeout estricto de 5s.
+ * Obtiene BCV (primario directo desde bcv.org.ve vía /api/bcv-rate con fallback a DolarApi)
+ * y USDT (DolarApi paralelo con fallback a Yadio) en paralelo.
  * Nunca devuelve 0 ni NaN: cualquier valor inválido o fallido retorna null.
  */
 export async function fetchLiveExchangeRates(): Promise<LiveExchangeRates> {
-  let bcvRate: number | null = null;
-  let usdtRate: number | null = null;
-  let bcvSource: string | null = null;
-  let usdtSource: string | null = null;
-
-  // 1. Fuente principal: ve.dolarapi.com/v1/dolares (incluye oficial BCV y paralelo/mercado)
-  const primaryList = await fetchJsonWithTimeout<DolarApiEntry[]>(
-    'https://ve.dolarapi.com/v1/dolares',
-    REQUEST_TIMEOUT_MS
-  );
-
-  if (Array.isArray(primaryList)) {
-    for (const item of primaryList) {
-      const fuente = String(item.fuente || '').toLowerCase();
-      const nombre = String(item.nombre || '').toLowerCase();
-      const descriptor = `${fuente} ${nombre}`;
-
-      if (bcvRate === null && (descriptor.includes('oficial') || descriptor.includes('bcv'))) {
-        const parsed = extractEntryRate(item);
-        if (parsed !== null) {
-          bcvRate = parsed;
-          bcvSource = 'DolarApi (BCV)';
-        }
-      }
-
-      if (
-        usdtRate === null &&
-        (descriptor.includes('paralelo') ||
-          descriptor.includes('usdt') ||
-          descriptor.includes('binance') ||
-          descriptor.includes('yadio') ||
-          descriptor.includes('cripto') ||
-          descriptor.includes('mercado'))
-      ) {
-        const parsed = extractEntryRate(item);
-        if (parsed !== null) {
-          usdtRate = parsed;
-          usdtSource = 'DolarApi (Paralelo/USDT)';
-        }
-      }
-    }
-  }
-
-  // 2. Respaldos puntuales en paralelo solo para la tasa que faltó (cada uno con timeout de 5s)
-  const fallbackTasks: Array<Promise<void>> = [];
-
-  if (bcvRate === null) {
-    fallbackTasks.push(
-      (async () => {
-        const oficial = await fetchJsonWithTimeout<DolarApiEntry>(
-          'https://ve.dolarapi.com/v1/dolares/oficial',
-          REQUEST_TIMEOUT_MS
-        );
-        const parsed = extractEntryRate(oficial);
-        if (parsed !== null) {
-          bcvRate = parsed;
-          bcvSource = 'DolarApi Oficial';
-        }
-      })()
-    );
-  }
-
-  if (usdtRate === null) {
-    fallbackTasks.push(
-      (async () => {
-        const paralelo = await fetchJsonWithTimeout<DolarApiEntry>(
-          'https://ve.dolarapi.com/v1/dolares/paralelo',
-          REQUEST_TIMEOUT_MS
-        );
-        const parsedParalelo = extractEntryRate(paralelo);
-        if (parsedParalelo !== null) {
-          usdtRate = parsedParalelo;
-          usdtSource = 'DolarApi Paralelo';
-          return;
-        }
-
-        // Segundo respaldo sin CORS para tasa de mercado / USDT: Yadio
-        const yadio = await fetchJsonWithTimeout<{ USD?: { VES?: number | string } }>(
-          'https://api.yadio.io/exrates/USD',
-          REQUEST_TIMEOUT_MS
-        );
-        const parsedYadio = parsePositiveRate(yadio?.USD?.VES);
-        if (parsedYadio !== null) {
-          usdtRate = parsedYadio;
-          usdtSource = 'Yadio (Mercado/USDT)';
-        }
-      })()
-    );
-  }
-
-  if (fallbackTasks.length > 0) {
-    await Promise.all(fallbackTasks);
-  }
+  const [bcvRes, usdtRes] = await Promise.all([fetchBcvRate(), fetchUsdtRate()]);
 
   return {
-    bcvRate,
-    usdtRate,
+    bcvRate: bcvRes.rate,
+    usdtRate: usdtRes.rate,
+    bcvFechaValor: bcvRes.fechaValor,
     fetchedAt: new Date().toISOString(),
     sources: {
-      bcv: bcvSource,
-      usdt: usdtSource,
+      bcv: bcvRes.source,
+      usdt: usdtRes.source,
     },
   };
 }
 
 /**
  * Sincroniza las tasas del comercio activo con protección anti-cero:
- * - Si una API falla, excede 5 segundos o retorna 0/null, NO sobrescribe con cero;
+ * - Si una fuente falla, excede el timeout o retorna 0/null, NO sobrescribe con cero;
  *   conserva el último valor válido guardado en Supabase.
  * - Solo persiste en Supabase si al menos una tasa válida (> 0) fue obtenida.
  */
@@ -210,12 +204,13 @@ export async function syncStoreExchangeRates(
   const nextBcv = bcvUpdated && live.bcvRate !== null ? live.bcvRate : savedBcv;
   const nextUsdt = usdtUpdated && live.usdtRate !== null ? live.usdtRate : savedUsdt;
 
-  // Si ninguna API respondió con un valor válido, conservar exactamente lo guardado en Supabase
+  // Si ninguna fuente respondió con un valor válido, conservar exactamente lo guardado en Supabase
   if (!bcvUpdated && !usdtUpdated) {
     return {
       store,
       bcvRate: savedBcv,
       usdtRate: savedUsdt,
+      bcvFechaValor: null,
       ratesUpdatedAt: store.rates_updated_at,
       bcvUpdated: false,
       usdtUpdated: false,
@@ -224,7 +219,7 @@ export async function syncStoreExchangeRates(
       status: 'fallback',
       message:
         savedBcv > 0 || savedUsdt > 0
-          ? 'No se pudo conectar con las APIs de tasas. Se mantiene la última tasa guardada.'
+          ? 'No se pudo conectar con las fuentes de tasas. Se mantiene la última tasa guardada.'
           : 'No se pudo obtener las tasas automáticamente. Puedes ingresarlas manualmente en Configuración.',
     };
   }
@@ -257,17 +252,19 @@ export async function syncStoreExchangeRates(
   );
 
   if (bcvUpdated && usdtUpdated) {
+    const fechaSuffix = live.bcvFechaValor ? ` (BCV Fecha Valor: ${live.bcvFechaValor})` : '';
     return {
       store: updatedStore,
       bcvRate: nextBcv,
       usdtRate: nextUsdt,
+      bcvFechaValor: live.bcvFechaValor,
       ratesUpdatedAt: nowIso,
       bcvUpdated: true,
       usdtUpdated: true,
       usedFallbackBcv: false,
       usedFallbackUsdt: false,
       status: 'success',
-      message: 'Tasas BCV y USDT sincronizadas correctamente.',
+      message: `Tasas BCV y USDT sincronizadas correctamente${fechaSuffix}.`,
     };
   }
 
@@ -278,6 +275,7 @@ export async function syncStoreExchangeRates(
     store: updatedStore,
     bcvRate: nextBcv,
     usdtRate: nextUsdt,
+    bcvFechaValor: live.bcvFechaValor,
     ratesUpdatedAt: nowIso,
     bcvUpdated,
     usdtUpdated,
