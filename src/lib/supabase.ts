@@ -3,6 +3,15 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() || '';
 const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() || '';
 
+export const SUPER_ADMIN_EMAIL = (
+  (import.meta.env.VITE_SUPER_ADMIN_EMAIL as string | undefined)?.trim() ||
+  'samirjrivas@gmail.com'
+).toLowerCase();
+
+export function isSuperAdminEmail(email: string | null | undefined): boolean {
+  return Boolean(email && email.trim().toLowerCase() === SUPER_ADMIN_EMAIL);
+}
+
 export const isSupabaseConfigured = Boolean(
   supabaseUrl &&
     supabaseAnonKey &&
@@ -85,5 +94,43 @@ export async function uploadImageAsset(
   }
 
   const { data } = supabase.storage.from(STORAGE_BUCKET).getPublicUrl(filePath);
+  return data.publicUrl;
+}
+
+const RECEIPTS_BUCKET = 'payment-receipts';
+
+export async function uploadPaymentReceipt(
+  file: File,
+  userId: string,
+  useDemoMode: boolean
+): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Por favor selecciona una imagen válida del comprobante (PNG, JPG, WebP).');
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error('El comprobante supera el tamaño máximo de 5 MB.');
+  }
+
+  if (useDemoMode || !supabase) {
+    return fileToCompressedDataUrl(file, 900);
+  }
+
+  const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg';
+  const safeName = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  const filePath = `${userId}/receipts/${safeName}`;
+
+  const { error: uploadError } = await supabase.storage
+    .from(RECEIPTS_BUCKET)
+    .upload(filePath, file, {
+      cacheControl: '3600',
+      upsert: true,
+    });
+
+  if (uploadError) {
+    console.warn('Supabase payment-receipts upload warning, falling back to compressed image:', uploadError.message);
+    return fileToCompressedDataUrl(file, 900);
+  }
+
+  const { data } = supabase.storage.from(RECEIPTS_BUCKET).getPublicUrl(filePath);
   return data.publicUrl;
 }

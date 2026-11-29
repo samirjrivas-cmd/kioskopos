@@ -3,6 +3,16 @@ export type MovementType = 'purchase' | 'sale' | 'loss' | 'adjustment';
 export type PaymentMethod = 'cash' | 'transfer' | 'card' | 'credit';
 export type SaleStatus = 'completed' | 'voided';
 export type RateType = 'bcv' | 'usdt';
+export type SubscriptionStatus =
+  | 'trial_pending'
+  | 'trial_active'
+  | 'active'
+  | 'expired'
+  | 'suspended';
+export type SubscriptionPlan = 'trial' | 'mensual';
+export type SubscriptionPaymentType = 'trial_1bs' | 'monthly_renewal';
+export type SubscriptionPaymentMethod = 'pago_movil' | 'transferencia' | 'usdt';
+export type SubscriptionPaymentStatus = 'pending' | 'approved' | 'rejected';
 
 export interface AppUser {
   id: string;
@@ -25,6 +35,11 @@ export interface Store {
   usdt_rate: number;
   rates_updated_at: string | null;
   default_pos_rate_type: RateType;
+  subscription_status: SubscriptionStatus;
+  subscription_plan: SubscriptionPlan;
+  trial_starts_at: string | null;
+  subscription_expires_at: string | null;
+  monthly_price_usd: number;
   receipt_footer: string;
   created_at: string;
 }
@@ -125,4 +140,42 @@ export interface Sale {
 export interface CartItem {
   product: Product;
   quantity: number;
+}
+
+export interface SubscriptionPayment {
+  id: string;
+  store_id: string;
+  user_id: string;
+  payment_type: SubscriptionPaymentType;
+  payment_method: SubscriptionPaymentMethod;
+  amount_ves: number;
+  amount_usd: number;
+  reference_number: string;
+  receipt_url: string;
+  status: SubscriptionPaymentStatus;
+  admin_notes: string | null;
+  created_at: string;
+  reviewed_at: string | null;
+}
+
+export interface AdminStoreSummary {
+  id: string;
+  owner_id: string;
+  owner_email: string;
+  name: string;
+  phone: string;
+  tax_id: string;
+  subscription_status: SubscriptionStatus;
+  subscription_plan: SubscriptionPlan;
+  trial_starts_at: string | null;
+  subscription_expires_at: string | null;
+  monthly_price_usd: number;
+  created_at: string;
+}
+
+export interface AdminPaymentRecord extends SubscriptionPayment {
+  store_name: string;
+  owner_email: string;
+  store_subscription_status: SubscriptionStatus;
+  store_subscription_expires_at: string | null;
 }

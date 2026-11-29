@@ -137,6 +137,11 @@ export function OnboardingPage() {
           usdt_rate: parsedUsdt,
           rates_updated_at: parsedBcv > 0 || parsedUsdt > 0 ? new Date().toISOString() : null,
           default_pos_rate_type: defaultPosRateType,
+          subscription_status: 'trial_pending',
+          subscription_plan: 'trial',
+          trial_starts_at: null,
+          subscription_expires_at: null,
+          monthly_price_usd: 15,
           receipt_footer: receiptFooter.trim() || '¡Gracias por su compra!',
         },
         loadDemoCatalog

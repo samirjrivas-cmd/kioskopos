@@ -1,13 +1,16 @@
 import React, { useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowLeftRight,
+  CreditCard,
   LayoutDashboard,
   LogOut,
   Menu,
   Package,
   Receipt,
   Settings,
+  ShieldCheck,
   ShoppingCart,
   Store as StoreIcon,
   Users,
@@ -21,21 +24,32 @@ import {
   getStoreRate,
   RATE_TYPE_SHORT,
 } from '@/utils/format';
+import { getSubscriptionState } from '@/utils/subscription';
 
-const NAV_ITEMS = [
+const BASE_NAV_ITEMS = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/pos', label: 'Punto de Venta', icon: ShoppingCart },
   { to: '/catalogo', label: 'Catálogo e Inventario', icon: Package },
   { to: '/ventas', label: 'Historial de Ventas', icon: Receipt },
   { to: '/clientes', label: 'Clientes y Fiados', icon: Users },
+  { to: '/suscripcion', label: 'Suscripción', icon: CreditCard },
   { to: '/configuracion', label: 'Configuración', icon: Settings },
 ];
 
 export function Layout({ children }: { children: React.ReactNode }) {
-  const { store, user, products, isDemoMode, signOut } = useApp();
+  const { store, user, products, isDemoMode, isSuperAdmin, signOut } = useApp();
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
+
+  const navItems = isSuperAdmin
+    ? [
+        ...BASE_NAV_ITEMS,
+        { to: '/admin/suscripciones', label: 'Admin SaaS', icon: ShieldCheck },
+      ]
+    : BASE_NAV_ITEMS;
+
+  const subState = getSubscriptionState(store);
 
   const lowStockCount = products.filter(
     (p) => p.is_active && p.current_stock <= p.min_stock
@@ -46,6 +60,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const handleSignOut = async () => {
     await signOut();
     navigate('/auth');
+  };
+
+  const subToneStyles: Record<typeof subState.badgeTone, string> = {
+    amber: 'bg-amber-50 border-amber-200 text-amber-800',
+    indigo: 'bg-indigo-50 border-indigo-200 text-indigo-700',
+    emerald: 'bg-emerald-50 border-emerald-200 text-emerald-700',
+    rose: 'bg-rose-50 border-rose-200 text-rose-700',
   };
 
   const sidebarContent = (
@@ -80,9 +101,26 @@ export function Layout({ children }: { children: React.ReactNode }) {
         </button>
       </div>
 
+      {/* Discreet Subscription Status Pill */}
+      <div className="px-3 pt-3">
+        <button
+          type="button"
+          onClick={() => {
+            setMobileOpen(false);
+            navigate('/suscripcion');
+          }}
+          className={`w-full flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-[11px] font-bold transition hover:opacity-90 ${
+            subToneStyles[subState.badgeTone]
+          }`}
+        >
+          <span className="truncate">{subState.badgeLabel}</span>
+          <span className="shrink-0 underline opacity-80">Ver</span>
+        </button>
+      </div>
+
       {/* Dual currency summary badge in sidebar */}
       {(getStoreRate(store, 'bcv') > 0 || getStoreRate(store, 'usdt') > 0) && (
-        <div className="mx-3 mt-3 rounded-xl bg-indigo-50/70 border border-indigo-100 px-3 py-2 text-[11px] space-y-1">
+        <div className="mx-3 mt-2 rounded-xl bg-indigo-50/70 border border-indigo-100 px-3 py-2 text-[11px] space-y-1">
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1 font-semibold text-indigo-700">
               <ArrowLeftRight className="h-3 w-3" />
@@ -93,7 +131,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
             </span>
           </div>
           <div className="flex items-center justify-between text-slate-700 font-semibold">
-            <span>BCV: {getLocalCurrencySymbol(store)} {formatRateNumber(getStoreRate(store, 'bcv'))}</span>
+            <span>
+              BCV: {getLocalCurrencySymbol(store)} {formatRateNumber(getStoreRate(store, 'bcv'))}
+            </span>
             <span className="text-emerald-700">
               USDT: {getLocalCurrencySymbol(store)} {formatRateNumber(getStoreRate(store, 'usdt'))}
             </span>
@@ -103,8 +143,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
       {/* Navigation */}
       <nav className="flex-1 space-y-1 px-3 py-4 overflow-y-auto">
-        {NAV_ITEMS.map((item) => {
+        {navItems.map((item) => {
           const Icon = item.icon;
+          const isAdminLink = item.to === '/admin/suscripciones';
           return (
             <NavLink
               key={item.to}
@@ -114,7 +155,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
               className={({ isActive }) =>
                 `group flex items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition ${
                   isActive
-                    ? 'bg-indigo-600 text-white shadow-sm'
+                    ? isAdminLink
+                      ? 'bg-slate-900 text-white shadow-sm'
+                      : 'bg-indigo-600 text-white shadow-sm'
+                    : isAdminLink
+                    ? 'text-indigo-700 bg-indigo-50/60 hover:bg-indigo-100/70'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                 }`
               }
@@ -124,7 +169,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   <span className="flex items-center gap-3">
                     <Icon
                       className={`h-[18px] w-[18px] ${
-                        isActive ? 'text-white' : 'text-slate-400 group-hover:text-slate-600'
+                        isActive
+                          ? 'text-white'
+                          : isAdminLink
+                          ? 'text-indigo-600'
+                          : 'text-slate-400 group-hover:text-slate-600'
                       }`}
                     />
                     <span>{item.label}</span>
@@ -140,6 +189,18 @@ export function Layout({ children }: { children: React.ReactNode }) {
                       {lowStockCount}
                     </span>
                   )}
+                  {item.to === '/suscripcion' &&
+                    (subState.effectiveStatus === 'trial_pending' || subState.isExpired) && (
+                      <span
+                        className={`h-2 w-2 rounded-full ${
+                          isActive
+                            ? 'bg-white'
+                            : subState.isExpired
+                            ? 'bg-rose-500'
+                            : 'bg-amber-500'
+                        }`}
+                      />
+                    )}
                 </>
               )}
             </NavLink>
@@ -196,7 +257,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <header className="hidden lg:flex items-center justify-between gap-4 border-b border-slate-200 bg-white px-6 py-2.5 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <span className="text-xs font-semibold text-slate-500 truncate">
-              {NAV_ITEMS.find((item) =>
+              {navItems.find((item) =>
                 item.end ? location.pathname === item.to : location.pathname.startsWith(item.to)
               )?.label || 'KioskoPOS'}
             </span>
@@ -248,6 +309,40 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <ExchangeRateBar compact />
           </div>
         </header>
+
+        {/* Soft Expiration / Suspension Banner */}
+        {(subState.isExpired || subState.effectiveStatus === 'suspended') &&
+          location.pathname !== '/suscripcion' && (
+            <div
+              className={`flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 py-2 text-xs font-semibold shrink-0 border-b ${
+                subState.isPosBlocked
+                  ? 'bg-rose-600 text-white border-rose-700'
+                  : 'bg-amber-100 text-amber-900 border-amber-200'
+              }`}
+            >
+              <span className="inline-flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                {subState.effectiveStatus === 'suspended'
+                  ? 'Tu suscripción está suspendida y el registro de ventas en Caja fue bloqueado.'
+                  : subState.isPosBlocked
+                  ? 'Tu suscripción lleva más de 3 días vencida. Reporta tu pago para reactivar las ventas en Caja.'
+                  : `Tu suscripción venció hace ${subState.daysOverdue} ${
+                      subState.daysOverdue === 1 ? 'día' : 'días'
+                    }. Renueva pronto para evitar interrupciones en Caja.`}
+              </span>
+              <button
+                type="button"
+                onClick={() => navigate('/suscripcion')}
+                className={`rounded-lg px-3 py-1 text-xs font-bold transition ${
+                  subState.isPosBlocked
+                    ? 'bg-white text-rose-700 hover:bg-rose-50'
+                    : 'bg-amber-800 text-white hover:bg-amber-900'
+                }`}
+              >
+                Renovar / Reportar Pago
+              </button>
+            </div>
+          )}
 
         {/* Page Container */}
         <main

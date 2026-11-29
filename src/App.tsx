@@ -11,6 +11,8 @@ import { ProductFormPage } from '@/pages/ProductFormPage';
 import { SalesHistoryPage } from '@/pages/SalesHistoryPage';
 import { CustomersPage } from '@/pages/CustomersPage';
 import { SettingsPage } from '@/pages/SettingsPage';
+import { SubscriptionPage } from '@/pages/SubscriptionPage';
+import { AdminSubscriptionsPage } from '@/pages/AdminSubscriptionsPage';
 
 function AppRoutes() {
   const { user, store, authLoading, dataLoading } = useApp();
@@ -57,6 +59,8 @@ function AppRoutes() {
         <Route path="/catalogo/productos/:id/editar" element={<ProductFormPage />} />
         <Route path="/ventas" element={<SalesHistoryPage />} />
         <Route path="/clientes" element={<CustomersPage />} />
+        <Route path="/suscripcion" element={<SubscriptionPage />} />
+        <Route path="/admin/suscripciones" element={<AdminSubscriptionsPage />} />
         <Route path="/configuracion" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

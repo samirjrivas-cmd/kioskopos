@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { isSupabaseConfigured, supabase } from '@/lib/supabase';
+import { isSuperAdminEmail, isSupabaseConfigured, supabase } from '@/lib/supabase';
 import {
   ExchangeRateSyncResult,
   syncStoreExchangeRates,
@@ -27,6 +27,8 @@ import {
   signInUser,
   signOutUser,
   signUpUser,
+  submitSubscriptionPaymentRecord,
+  SubmitSubscriptionPaymentInput,
   updateCustomerRecord,
   updateProductRecord,
   updateStoreRecord,
@@ -41,6 +43,7 @@ import {
   Product,
   Sale,
   Store,
+  SubscriptionPayment,
 } from '@/types/database';
 
 const DEMO_MODE_PREF_KEY = 'kioskopos_demo_mode_pref';
@@ -54,9 +57,11 @@ interface AppContextValue {
   customers: Customer[];
   customerPayments: CustomerPayment[];
   sales: Sale[];
+  subscriptionPayments: SubscriptionPayment[];
   authLoading: boolean;
   dataLoading: boolean;
   isDemoMode: boolean;
+  isSuperAdmin: boolean;
   syncingRates: boolean;
   rateSyncWarning: string | null;
   syncExchangeRates: (options?: { silent?: boolean }) => Promise<ExchangeRateSyncResult | null>;
@@ -88,6 +93,9 @@ interface AppContextValue {
     notes: string
   ) => Promise<void>;
   completeSale: (input: Omit<CompleteSaleInput, 'storeId' | 'existingSalesCount'>) => Promise<Sale>;
+  submitSubscriptionPayment: (
+    input: Omit<SubmitSubscriptionPaymentInput, 'store' | 'userId'>
+  ) => Promise<{ payment: SubscriptionPayment; store: Store; autoActivatedTrial: boolean }>;
   loadDemoCatalog: () => Promise<void>;
 }
 
@@ -107,11 +115,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [customerPayments, setCustomerPayments] = useState<CustomerPayment[]>([]);
   const [sales, setSales] = useState<Sale[]>([]);
+  const [subscriptionPayments, setSubscriptionPayments] = useState<SubscriptionPayment[]>([]);
   const [authLoading, setAuthLoading] = useState(true);
   const [dataLoading, setDataLoading] = useState(false);
   const [syncingRates, setSyncingRates] = useState(false);
   const [rateSyncWarning, setRateSyncWarning] = useState<string | null>(null);
   const autoSyncedStoreRef = useRef<string | null>(null);
+
+  const isSuperAdmin = isSuperAdminEmail(user?.email);
 
   const loadStoreAndData = useCallback(async (ownerId: string, demo: boolean) => {
     setDataLoading(true);
@@ -126,6 +137,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setCustomers(bundle.customers);
         setCustomerPayments(bundle.customerPayments);
         setSales(bundle.sales);
+        setSubscriptionPayments(bundle.subscriptionPayments);
       } else {
         setCategories([]);
         setProducts([]);
@@ -133,6 +145,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setCustomers([]);
         setCustomerPayments([]);
         setSales([]);
+        setSubscriptionPayments([]);
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Error cargando datos del comercio');
@@ -314,6 +327,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setCustomers([]);
     setCustomerPayments([]);
     setSales([]);
+    setSubscriptionPayments([]);
   };
 
   const createStore = async (
@@ -447,6 +461,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return sale;
   };
 
+  const submitSubscriptionPayment = async (
+    input: Omit<SubmitSubscriptionPaymentInput, 'store' | 'userId'>
+  ) => {
+    if (!store || !user) throw new Error('Sesión o comercio no configurado.');
+    const result = await submitSubscriptionPaymentRecord(
+      {
+        ...input,
+        store,
+        userId: user.id,
+      },
+      isDemoMode
+    );
+    setStore(result.store);
+    setSubscriptionPayments((prev) => [result.payment, ...prev]);
+    return result;
+  };
+
   const loadDemoCatalog = async () => {
     if (!store) throw new Error('Comercio no configurado.');
     await seedDemoCatalogForStore(store.id, categories, isDemoMode);
@@ -464,9 +495,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         customers,
         customerPayments,
         sales,
+        subscriptionPayments,
         authLoading,
         dataLoading,
         isDemoMode,
+        isSuperAdmin,
         syncingRates,
         rateSyncWarning,
         syncExchangeRates,
@@ -488,6 +521,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         removeCustomer,
         recordCustomerPayment,
         completeSale,
+        submitSubscriptionPayment,
         loadDemoCatalog,
       }}
     >

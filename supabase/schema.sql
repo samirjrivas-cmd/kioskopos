@@ -25,6 +25,11 @@ create table if not exists public.stores (
   usdt_rate numeric(14, 4) not null default 0,
   rates_updated_at timestamptz,
   default_pos_rate_type text not null default 'bcv' check (default_pos_rate_type in ('bcv', 'usdt')),
+  subscription_status text not null default 'trial_pending' check (subscription_status in ('trial_pending', 'trial_active', 'active', 'expired', 'suspended')),
+  subscription_plan text not null default 'trial' check (subscription_plan in ('trial', 'mensual')),
+  trial_starts_at timestamptz,
+  subscription_expires_at timestamptz,
+  monthly_price_usd numeric(10, 2) not null default 15.00 check (monthly_price_usd >= 0),
   receipt_footer text not null default '¡Gracias por su compra! Vuelva pronto.',
   created_at timestamptz not null default now()
 );

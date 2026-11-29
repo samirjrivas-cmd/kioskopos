@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowLeftRight,
   Banknote,
   Camera,
   CreditCard,
+  Lock,
   Minus,
   Package,
   Percent,
@@ -37,9 +39,12 @@ import {
   RATE_TYPE_SHORT,
   roundMoney,
 } from '@/utils/format';
+import { getSubscriptionState } from '@/utils/subscription';
 
 export function PosPage() {
   const { store, categories, products, customers, completeSale } = useApp();
+  const navigate = useNavigate();
+  const subState = getSubscriptionState(store);
 
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -205,6 +210,13 @@ export function PosPage() {
   }, [cart, discountInput, discountType]);
 
   const openCheckout = () => {
+    if (subState.isPosBlocked) {
+      toast.error(
+        'El registro de ventas en Caja está pausado por vencimiento/suspensión. Reporta tu pago en Suscripción.'
+      );
+      navigate('/suscripcion');
+      return;
+    }
     if (cart.length === 0) {
       toast.error('El carrito está vacío.');
       return;
@@ -220,6 +232,11 @@ export function PosPage() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'F9' && cart.length > 0 && !checkoutOpen) {
         e.preventDefault();
+        if (subState.isPosBlocked) {
+          toast.error('Suscripción vencida o suspendida. Ve a Suscripción para reportar tu pago.');
+          navigate('/suscripcion');
+          return;
+        }
         setPaymentMethod('cash');
         setCashInputCurrency('usd');
         setAmountReceived(cartSummary.total.toFixed(2));
@@ -228,7 +245,7 @@ export function PosPage() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [cart.length, checkoutOpen, cartSummary.total]);
+  }, [cart.length, checkoutOpen, cartSummary.total, subState.isPosBlocked, navigate]);
 
   const selectedCustomer = customers.find((c) => c.id === selectedCustomerId) || null;
   const localTotalNum = activeRate > 0 ? roundMoney(cartSummary.total * activeRate) : null;
@@ -824,14 +841,32 @@ export function PosPage() {
               </div>
             </div>
 
-            <button
-              type="button"
-              disabled={cart.length === 0}
-              onClick={openCheckout}
-              className="btn-primary w-full py-3 text-sm font-bold shadow-md"
-            >
-              Cobrar {cart.length > 0 ? formatCurrency(cartSummary.total, currency) : ''}
-            </button>
+            {subState.isPosBlocked ? (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 space-y-2 text-center">
+                <p className="inline-flex items-center justify-center gap-1.5 text-xs font-extrabold text-rose-700">
+                  <Lock className="h-3.5 w-3.5" />
+                  {subState.effectiveStatus === 'suspended'
+                    ? 'Cuenta suspendida — Ventas bloqueadas'
+                    : 'Suscripción vencida — Ventas pausadas'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => navigate('/suscripcion')}
+                  className="w-full rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-rose-700 transition shadow-sm"
+                >
+                  Ir a Suscripción para Reportar Pago
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={cart.length === 0}
+                onClick={openCheckout}
+                className="btn-primary w-full py-3 text-sm font-bold shadow-md"
+              >
+                Cobrar {cart.length > 0 ? formatCurrency(cartSummary.total, currency) : ''}
+              </button>
+            )}
           </div>
         </div>
       </div>

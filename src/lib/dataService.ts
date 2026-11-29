@@ -1,5 +1,7 @@
 import { supabase } from '@/lib/supabase';
 import {
+  AdminPaymentRecord,
+  AdminStoreSummary,
   AppUser,
   Category,
   Customer,
@@ -12,6 +14,12 @@ import {
   Sale,
   SaleItem,
   Store,
+  SubscriptionPayment,
+  SubscriptionPaymentMethod,
+  SubscriptionPaymentStatus,
+  SubscriptionPaymentType,
+  SubscriptionPlan,
+  SubscriptionStatus,
 } from '@/types/database';
 import {
   DEFAULT_CATEGORIES,
@@ -36,6 +44,7 @@ interface LocalDb {
   customers: Customer[];
   customer_payments: CustomerPayment[];
   sales: Sale[];
+  subscription_payments: SubscriptionPayment[];
 }
 
 function createId(): string {
@@ -63,6 +72,7 @@ function readLocalDb(): LocalDb {
         customers: parsed.customers || [],
         customer_payments: parsed.customer_payments || [],
         sales: parsed.sales || [],
+        subscription_payments: parsed.subscription_payments || [],
       };
     }
   } catch {
@@ -77,6 +87,7 @@ function readLocalDb(): LocalDb {
     customers: [],
     customer_payments: [],
     sales: [],
+    subscription_payments: [],
   };
 }
 
@@ -324,6 +335,7 @@ export interface TenantDataBundle {
   customers: Customer[];
   customerPayments: CustomerPayment[];
   sales: Sale[];
+  subscriptionPayments: SubscriptionPayment[];
 }
 
 export async function fetchAllStoreData(storeId: string, demoMode: boolean): Promise<TenantDataBundle> {
@@ -348,10 +360,13 @@ export async function fetchAllStoreData(storeId: string, demoMode: boolean): Pro
       sales: db.sales
         .filter((s) => s.store_id === storeId)
         .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()),
+      subscriptionPayments: db.subscription_payments
+        .filter((sp) => sp.store_id === storeId)
+        .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()),
     };
   }
 
-  const [catRes, prodRes, movRes, custRes, payRes, salesRes] = await Promise.all([
+  const [catRes, prodRes, movRes, custRes, payRes, salesRes, subPayRes] = await Promise.all([
     supabase.from('categories').select('*').eq('store_id', storeId).order('name'),
     supabase.from('products').select('*').eq('store_id', storeId).order('created_at', { ascending: false }),
     supabase
@@ -373,6 +388,12 @@ export async function fetchAllStoreData(storeId: string, demoMode: boolean): Pro
       .eq('store_id', storeId)
       .order('created_at', { ascending: false })
       .limit(300),
+    supabase
+      .from('subscription_payments')
+      .select('*')
+      .eq('store_id', storeId)
+      .order('created_at', { ascending: false })
+      .limit(100),
   ]);
 
   if (catRes.error) throw new Error(catRes.error.message);
@@ -381,8 +402,11 @@ export async function fetchAllStoreData(storeId: string, demoMode: boolean): Pro
   if (custRes.error) throw new Error(custRes.error.message);
   if (salesRes.error) throw new Error(salesRes.error.message);
 
-  // customer_payments is optional in case a user didn't create it, handle gracefully
+  // customer_payments & subscription_payments are handled gracefully if migration hasn't run yet
   const customerPayments = payRes.error ? [] : (payRes.data || []).map(normalizeCustomerPayment);
+  const subscriptionPayments = subPayRes.error
+    ? []
+    : (subPayRes.data || []).map(normalizeSubscriptionPayment);
 
   return {
     categories: (catRes.data || []) as Category[],
@@ -391,6 +415,7 @@ export async function fetchAllStoreData(storeId: string, demoMode: boolean): Pro
     customers: (custRes.data || []).map(normalizeCustomer),
     customerPayments,
     sales: (salesRes.data || []).map(normalizeSale),
+    subscriptionPayments,
   };
 }
 
@@ -1104,8 +1129,319 @@ export async function seedDemoCatalogForStore(
 }
 
 // ============================================================================
+// SUBSCRIPTIONS & SAAS ADMIN OPERATIONS
+// ============================================================================
+
+export interface SubmitSubscriptionPaymentInput {
+  store: Store;
+  userId: string;
+  paymentType: SubscriptionPaymentType;
+  paymentMethod: SubscriptionPaymentMethod;
+  amountVes: number;
+  amountUsd: number;
+  referenceNumber: string;
+  receiptUrl: string;
+}
+
+export async function submitSubscriptionPaymentRecord(
+  input: SubmitSubscriptionPaymentInput,
+  demoMode: boolean
+): Promise<{ payment: SubscriptionPayment; store: Store; autoActivatedTrial: boolean }> {
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const shouldAutoActivateTrial =
+    input.paymentType === 'trial_1bs' && input.store.subscription_status === 'trial_pending';
+  const trialExpiresIso = new Date(now.getTime() + 15 * 24 * 60 * 60 * 1000).toISOString();
+
+  if (demoMode || !supabase) {
+    const db = readLocalDb();
+    const payment: SubscriptionPayment = {
+      id: createId(),
+      store_id: input.store.id,
+      user_id: input.userId,
+      payment_type: input.paymentType,
+      payment_method: input.paymentMethod,
+      amount_ves: roundMoney(input.amountVes),
+      amount_usd: roundMoney(input.amountUsd),
+      reference_number: input.referenceNumber.trim(),
+      receipt_url: input.receiptUrl,
+      status: 'pending',
+      admin_notes: null,
+      created_at: nowIso,
+      reviewed_at: null,
+    };
+    db.subscription_payments.unshift(payment);
+
+    let updatedStore = input.store;
+    if (shouldAutoActivateTrial) {
+      const idx = db.stores.findIndex((s) => s.id === input.store.id);
+      if (idx !== -1) {
+        db.stores[idx] = {
+          ...db.stores[idx],
+          subscription_status: 'trial_active',
+          subscription_plan: 'trial',
+          trial_starts_at: nowIso,
+          subscription_expires_at: trialExpiresIso,
+        };
+        updatedStore = normalizeStore(db.stores[idx] as unknown as Record<string, unknown>);
+      }
+    }
+
+    writeLocalDb(db);
+    return { payment, store: updatedStore, autoActivatedTrial: shouldAutoActivateTrial };
+  }
+
+  const { data: payRow, error: payErr } = await supabase
+    .from('subscription_payments')
+    .insert({
+      store_id: input.store.id,
+      user_id: input.userId,
+      payment_type: input.paymentType,
+      payment_method: input.paymentMethod,
+      amount_ves: roundMoney(input.amountVes),
+      amount_usd: roundMoney(input.amountUsd),
+      reference_number: input.referenceNumber.trim(),
+      receipt_url: input.receiptUrl,
+      status: 'pending',
+    })
+    .select('*')
+    .single();
+
+  if (payErr) throw new Error(payErr.message);
+
+  let updatedStore = input.store;
+  if (shouldAutoActivateTrial) {
+    const { data: storeRow, error: storeErr } = await supabase
+      .from('stores')
+      .update({
+        subscription_status: 'trial_active',
+        subscription_plan: 'trial',
+        trial_starts_at: nowIso,
+        subscription_expires_at: trialExpiresIso,
+      })
+      .eq('id', input.store.id)
+      .select('*')
+      .single();
+
+    if (!storeErr && storeRow) {
+      updatedStore = normalizeStore(storeRow);
+    }
+  }
+
+  return {
+    payment: normalizeSubscriptionPayment(payRow),
+    store: updatedStore,
+    autoActivatedTrial: shouldAutoActivateTrial,
+  };
+}
+
+export async function fetchAdminSubscriptionsData(demoMode: boolean): Promise<{
+  stores: AdminStoreSummary[];
+  payments: AdminPaymentRecord[];
+}> {
+  if (demoMode || !supabase) {
+    const db = readLocalDb();
+    const userMap = new Map(db.users.map((u) => [u.id, u.email]));
+    const storeMap = new Map(
+      db.stores.map((s) => [s.id, normalizeStore(s as unknown as Record<string, unknown>)])
+    );
+
+    const stores: AdminStoreSummary[] = Array.from(storeMap.values())
+      .map((s) => ({
+        id: s.id,
+        owner_id: s.owner_id,
+        owner_email: userMap.get(s.owner_id) || 'demo@kioskopos.app',
+        name: s.name,
+        phone: s.phone,
+        tax_id: s.tax_id,
+        subscription_status: s.subscription_status,
+        subscription_plan: s.subscription_plan,
+        trial_starts_at: s.trial_starts_at,
+        subscription_expires_at: s.subscription_expires_at,
+        monthly_price_usd: s.monthly_price_usd,
+        created_at: s.created_at,
+      }))
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+
+    const payments: AdminPaymentRecord[] = db.subscription_payments
+      .map((p) => {
+        const st = storeMap.get(p.store_id);
+        return {
+          ...p,
+          store_name: st?.name || 'Comercio eliminado',
+          owner_email: userMap.get(p.user_id) || 'demo@kioskopos.app',
+          store_subscription_status: st?.subscription_status || 'trial_pending',
+          store_subscription_expires_at: st?.subscription_expires_at || null,
+        };
+      })
+      .sort((a, b) => {
+        if (a.status === 'pending' && b.status !== 'pending') return -1;
+        if (a.status !== 'pending' && b.status === 'pending') return 1;
+        return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+      });
+
+    return { stores, payments };
+  }
+
+  const { data, error } = await supabase.rpc('admin_get_all_subscriptions');
+  if (error) throw new Error(error.message);
+
+  const payload = (data || {}) as {
+    stores?: Array<Record<string, unknown>>;
+    payments?: Array<Record<string, unknown>>;
+  };
+
+  const stores: AdminStoreSummary[] = (payload.stores || []).map((raw) => ({
+    id: String(raw.id),
+    owner_id: String(raw.owner_id),
+    owner_email: String(raw.owner_email || ''),
+    name: String(raw.name || ''),
+    phone: String(raw.phone || ''),
+    tax_id: String(raw.tax_id || ''),
+    subscription_status: parseSubscriptionStatus(raw.subscription_status),
+    subscription_plan: parseSubscriptionPlan(raw.subscription_plan),
+    trial_starts_at: raw.trial_starts_at ? String(raw.trial_starts_at) : null,
+    subscription_expires_at: raw.subscription_expires_at
+      ? String(raw.subscription_expires_at)
+      : null,
+    monthly_price_usd: Number(raw.monthly_price_usd || 15),
+    created_at: String(raw.created_at || new Date().toISOString()),
+  }));
+
+  const payments: AdminPaymentRecord[] = (payload.payments || []).map((raw) => ({
+    ...normalizeSubscriptionPayment(raw),
+    store_name: String(raw.store_name || 'Comercio'),
+    owner_email: String(raw.owner_email || ''),
+    store_subscription_status: parseSubscriptionStatus(raw.store_subscription_status),
+    store_subscription_expires_at: raw.store_subscription_expires_at
+      ? String(raw.store_subscription_expires_at)
+      : null,
+  }));
+
+  return { stores, payments };
+}
+
+export async function reviewSubscriptionPaymentAdmin(
+  params: {
+    paymentId: string;
+    newStatus: 'approved' | 'rejected';
+    daysToAdd?: number;
+    notes?: string;
+    suspendStore?: boolean;
+  },
+  demoMode: boolean
+): Promise<void> {
+  if (demoMode || !supabase) {
+    const db = readLocalDb();
+    const pIdx = db.subscription_payments.findIndex((p) => p.id === params.paymentId);
+    if (pIdx === -1) throw new Error('Pago no encontrado.');
+    const payment = db.subscription_payments[pIdx];
+    const now = new Date();
+    const nowIso = now.toISOString();
+
+    db.subscription_payments[pIdx] = {
+      ...payment,
+      status: params.newStatus,
+      admin_notes: params.notes?.trim() || null,
+      reviewed_at: nowIso,
+    };
+
+    const sIdx = db.stores.findIndex((s) => s.id === payment.store_id);
+    if (sIdx !== -1) {
+      const store = normalizeStore(db.stores[sIdx] as unknown as Record<string, unknown>);
+      if (params.newStatus === 'approved') {
+        const days = params.daysToAdd || (payment.payment_type === 'trial_1bs' ? 15 : 30);
+        const currentExpMs = store.subscription_expires_at
+          ? new Date(store.subscription_expires_at).getTime()
+          : 0;
+        const baseMs = Math.max(currentExpMs, now.getTime());
+        const nextExp = new Date(baseMs + days * 24 * 60 * 60 * 1000).toISOString();
+        db.stores[sIdx] = {
+          ...store,
+          subscription_status:
+            payment.payment_type === 'monthly_renewal' ? 'active' : 'trial_active',
+          subscription_plan: payment.payment_type === 'monthly_renewal' ? 'mensual' : 'trial',
+          trial_starts_at:
+            payment.payment_type === 'trial_1bs'
+              ? store.trial_starts_at || nowIso
+              : store.trial_starts_at,
+          subscription_expires_at: nextExp,
+        };
+      } else if (params.suspendStore) {
+        db.stores[sIdx] = { ...store, subscription_status: 'suspended' };
+      } else if (
+        payment.payment_type === 'trial_1bs' &&
+        store.subscription_status === 'trial_active'
+      ) {
+        db.stores[sIdx] = {
+          ...store,
+          subscription_status: 'trial_pending',
+          subscription_expires_at: null,
+        };
+      }
+    }
+
+    writeLocalDb(db);
+    return;
+  }
+
+  const { error } = await supabase.rpc('admin_review_payment', {
+    payment_id: params.paymentId,
+    new_status: params.newStatus,
+    days_to_add: params.daysToAdd ?? 30,
+    notes: params.notes?.trim() || null,
+    suspend_store: Boolean(params.suspendStore),
+  });
+
+  if (error) throw new Error(error.message);
+}
+
+// ============================================================================
 // NORMALIZERS (PostgreSQL numeric returns strings in JS sometimes)
 // ============================================================================
+
+function parseSubscriptionStatus(val: unknown): SubscriptionStatus {
+  if (
+    val === 'trial_pending' ||
+    val === 'trial_active' ||
+    val === 'active' ||
+    val === 'expired' ||
+    val === 'suspended'
+  ) {
+    return val;
+  }
+  return 'trial_pending';
+}
+
+function parseSubscriptionPlan(val: unknown): SubscriptionPlan {
+  return val === 'mensual' ? 'mensual' : 'trial';
+}
+
+function normalizeSubscriptionPayment(raw: Record<string, unknown>): SubscriptionPayment {
+  const rawType = raw.payment_type === 'monthly_renewal' ? 'monthly_renewal' : 'trial_1bs';
+  const rawMethod: SubscriptionPaymentMethod =
+    raw.payment_method === 'transferencia' || raw.payment_method === 'usdt'
+      ? raw.payment_method
+      : 'pago_movil';
+  const rawStatus: SubscriptionPaymentStatus =
+    raw.status === 'approved' || raw.status === 'rejected' ? raw.status : 'pending';
+
+  return {
+    id: String(raw.id),
+    store_id: String(raw.store_id),
+    user_id: String(raw.user_id),
+    payment_type: rawType,
+    payment_method: rawMethod,
+    amount_ves: Number(raw.amount_ves || 0),
+    amount_usd: Number(raw.amount_usd || 0),
+    reference_number: String(raw.reference_number || ''),
+    receipt_url: String(raw.receipt_url || ''),
+    status: rawStatus,
+    admin_notes: raw.admin_notes ? String(raw.admin_notes) : null,
+    created_at: String(raw.created_at || new Date().toISOString()),
+    reviewed_at: raw.reviewed_at ? String(raw.reviewed_at) : null,
+  };
+}
 
 function normalizeStore(raw: Record<string, unknown>): Store {
   const legacyRate =
@@ -1122,6 +1458,10 @@ function normalizeStore(raw: Record<string, unknown>): Store {
     raw.usdt_rate !== null && raw.usdt_rate !== undefined ? Number(raw.usdt_rate) : 0;
   const defaultRateType: RateType =
     raw.default_pos_rate_type === 'usdt' ? 'usdt' : 'bcv';
+  const rawMonthlyPrice =
+    raw.monthly_price_usd !== null && raw.monthly_price_usd !== undefined
+      ? Number(raw.monthly_price_usd)
+      : 15;
 
   return {
     id: String(raw.id),
@@ -1140,6 +1480,14 @@ function normalizeStore(raw: Record<string, unknown>): Store {
     usdt_rate: Number.isFinite(rawUsdt) && rawUsdt > 0 ? rawUsdt : 0,
     rates_updated_at: raw.rates_updated_at ? String(raw.rates_updated_at) : null,
     default_pos_rate_type: defaultRateType,
+    subscription_status: parseSubscriptionStatus(raw.subscription_status),
+    subscription_plan: parseSubscriptionPlan(raw.subscription_plan),
+    trial_starts_at: raw.trial_starts_at ? String(raw.trial_starts_at) : null,
+    subscription_expires_at: raw.subscription_expires_at
+      ? String(raw.subscription_expires_at)
+      : null,
+    monthly_price_usd:
+      Number.isFinite(rawMonthlyPrice) && rawMonthlyPrice >= 0 ? rawMonthlyPrice : 15,
     receipt_footer: String(raw.receipt_footer || '¡Gracias por su compra!'),
     created_at: String(raw.created_at || new Date().toISOString()),
   };
