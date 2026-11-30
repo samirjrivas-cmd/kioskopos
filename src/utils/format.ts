@@ -1,4 +1,13 @@
-import { PaymentMethod, RateType, Store, UnitType } from '@/types/database';
+import {
+  CanonicalPaymentMethod,
+  PaymentMethod,
+  PaymentSplitLeg,
+  RateType,
+  Sale,
+  SinglePaymentMethod,
+  Store,
+  UnitType,
+} from '@/types/database';
 
 export const RATE_TYPE_LABELS: Record<RateType, string> = {
   bcv: 'Tasa BCV (Oficial)',
@@ -208,11 +217,141 @@ export const UNIT_SHORT: Record<UnitType, string> = {
 };
 
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
-  cash: 'Efectivo',
-  transfer: 'Transferencia / Pago Móvil',
-  card: 'Punto de Venta / Tarjeta',
+  efectivo_usd: 'Efectivo USD $',
+  efectivo_bs: 'Efectivo Bs.',
+  pago_movil: 'Pago Móvil',
+  biopago: 'BiopagoBDV',
+  punto_venta: 'Punto de Venta / Débito',
+  cashea: 'Cashea',
+  zelle: 'Zelle',
+  usdt: 'Binance / USDT',
   credit: 'Crédito / Fiado',
+  mixed: 'Pago Mixto',
+  // Compatibilidad retroactiva con ventas previas
+  cash: 'Efectivo USD $',
+  cash_ves: 'Efectivo Bs.',
+  transfer: 'Pago Móvil',
+  card: 'Punto de Venta / Débito',
+  zelle_usdt: 'Zelle',
 };
+
+export const SINGLE_PAYMENT_METHOD_ORDER: CanonicalPaymentMethod[] = [
+  'biopago',
+  'cashea',
+  'zelle',
+  'pago_movil',
+  'punto_venta',
+  'efectivo_usd',
+  'efectivo_bs',
+  'usdt',
+  'credit',
+];
+
+export function normalizeCanonicalPaymentMethod(
+  method: SinglePaymentMethod | PaymentMethod
+): CanonicalPaymentMethod {
+  switch (method) {
+    case 'cash':
+    case 'efectivo_usd':
+      return 'efectivo_usd';
+    case 'cash_ves':
+    case 'efectivo_bs':
+      return 'efectivo_bs';
+    case 'transfer':
+    case 'pago_movil':
+      return 'pago_movil';
+    case 'card':
+    case 'punto_venta':
+      return 'punto_venta';
+    case 'biopago':
+      return 'biopago';
+    case 'cashea':
+      return 'cashea';
+    case 'zelle':
+    case 'zelle_usdt':
+      return 'zelle';
+    case 'usdt':
+      return 'usdt';
+    case 'credit':
+      return 'credit';
+    default:
+      return 'efectivo_usd';
+  }
+}
+
+export function isCashPaymentMethod(method: PaymentMethod): boolean {
+  return (
+    method === 'efectivo_usd' ||
+    method === 'efectivo_bs' ||
+    method === 'cash' ||
+    method === 'cash_ves'
+  );
+}
+
+export function isBolivaresTerminalMethod(method: PaymentMethod): boolean {
+  return (
+    method === 'biopago' ||
+    method === 'pago_movil' ||
+    method === 'punto_venta' ||
+    method === 'transfer' ||
+    method === 'card'
+  );
+}
+
+export function isBolivaresMethod(method: PaymentMethod): boolean {
+  return (
+    isBolivaresTerminalMethod(method) ||
+    method === 'efectivo_bs' ||
+    method === 'cash_ves'
+  );
+}
+
+export function getSalePaymentBreakdown(sale: Sale): PaymentSplitLeg[] {
+  if (Array.isArray(sale.payment_details) && sale.payment_details.length > 0) {
+    return sale.payment_details.map((leg) => ({
+      ...leg,
+      method: normalizeCanonicalPaymentMethod(leg.method),
+    }));
+  }
+
+  const singleMethod: CanonicalPaymentMethod =
+    sale.payment_method === 'mixed'
+      ? 'efectivo_usd'
+      : normalizeCanonicalPaymentMethod(sale.payment_method);
+  const computedLocal =
+    sale.local_total !== null && sale.local_total !== undefined && sale.local_total > 0
+      ? sale.local_total
+      : sale.applied_exchange_rate && sale.applied_exchange_rate > 0
+      ? roundMoney(sale.total * sale.applied_exchange_rate)
+      : null;
+
+  return [
+    {
+      method: singleMethod,
+      amount_usd: roundMoney(sale.total),
+      amount_ves: computedLocal,
+      input_currency: isBolivaresMethod(singleMethod) ? 'local' : 'usd',
+      rate_type: sale.applied_rate_type ?? null,
+      rate: sale.applied_exchange_rate ?? null,
+    },
+  ];
+}
+
+export function getSaleCreditUsdAmount(
+  paymentMethod: PaymentMethod,
+  total: number,
+  paymentDetails?: PaymentSplitLeg[] | null
+): number {
+  if (paymentMethod === 'credit') return roundMoney(total);
+  if (paymentMethod === 'mixed' && Array.isArray(paymentDetails)) {
+    return roundMoney(
+      paymentDetails
+        .filter((leg) => leg.method === 'credit')
+        .reduce((acc, leg) => acc + (leg.amount_usd || 0), 0)
+    );
+  }
+  return 0;
+}
 
 export function isDecimalUnit(unitType: UnitType): boolean {
   return unitType === 'kg' || unitType === 'liter';

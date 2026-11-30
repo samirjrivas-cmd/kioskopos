@@ -10,6 +10,7 @@ import {
   InventoryMovement,
   MovementType,
   PaymentMethod,
+  PaymentSplitLeg,
   Product,
   RateType,
   ReferralValidationResult,
@@ -31,7 +32,7 @@ import {
   DEMO_CUSTOMERS_SEED,
   DEMO_PRODUCTS_SEED,
 } from '@/data/demoCatalog';
-import { generateSaleNumber, roundMoney } from '@/utils/format';
+import { generateSaleNumber, getSaleCreditUsdAmount, roundMoney } from '@/utils/format';
 
 // ============================================================================
 // LOCAL DEMO STORAGE ENGINE (used when Supabase env vars are not set or in Demo Mode)
@@ -753,13 +754,15 @@ export async function recordCustomerPaymentRecord(
   amount: number,
   paymentMethod: 'cash' | 'transfer' | 'card',
   notes: string,
-  demoMode: boolean
+  demoMode: boolean,
+  options?: { createdAtOverride?: string }
 ): Promise<{ customer: Customer; payment: CustomerPayment }> {
-  const safeAmount = roundMoney(Math.min(amount, customer.current_debt));
+  const safeAmount = roundMoney(Math.min(amount, Math.max(amount, customer.current_debt)));
   if (safeAmount <= 0) throw new Error('El monto del abono debe ser mayor a 0.');
 
   const prevDebt = roundMoney(customer.current_debt);
   const newDebt = roundMoney(Math.max(0, prevDebt - safeAmount));
+  const createdAt = options?.createdAtOverride || new Date().toISOString();
 
   if (demoMode || !supabase) {
     const db = readLocalDb();
@@ -776,16 +779,51 @@ export async function recordCustomerPaymentRecord(
       notes: notes.trim() || 'Abono a cuenta pendiente',
       previous_debt: prevDebt,
       new_debt: newDebt,
-      created_at: new Date().toISOString(),
+      created_at: createdAt,
     };
     db.customer_payments.unshift(payment);
     writeLocalDb(db);
     return { customer: db.customers[idx], payment };
   }
 
+  // Idempotencia para pagos sincronizados desde cola offline
+  if (options?.createdAtOverride) {
+    const { data: existingPay } = await supabase
+      .from('customer_payments')
+      .select('*')
+      .eq('store_id', storeId)
+      .eq('customer_id', customer.id)
+      .eq('created_at', options.createdAtOverride)
+      .maybeSingle();
+
+    if (existingPay) {
+      const { data: freshCust } = await supabase
+        .from('customers')
+        .select('*')
+        .eq('id', customer.id)
+        .single();
+      return {
+        customer: freshCust ? normalizeCustomer(freshCust) : customer,
+        payment: normalizeCustomerPayment(existingPay),
+      };
+    }
+  }
+
+  // Leer deuda real actual en servidor para evitar desfaces al sincronizar offline
+  const { data: latestCust } = await supabase
+    .from('customers')
+    .select('current_debt')
+    .eq('id', customer.id)
+    .single();
+  const serverPrevDebt =
+    latestCust !== null && latestCust !== undefined
+      ? roundMoney(Number(latestCust.current_debt || 0))
+      : prevDebt;
+  const serverNewDebt = roundMoney(Math.max(0, serverPrevDebt - safeAmount));
+
   const { data: custData, error: custErr } = await supabase
     .from('customers')
-    .update({ current_debt: newDebt })
+    .update({ current_debt: serverNewDebt })
     .eq('id', customer.id)
     .select('*')
     .single();
@@ -800,8 +838,9 @@ export async function recordCustomerPaymentRecord(
       amount: safeAmount,
       payment_method: paymentMethod,
       notes: notes.trim() || 'Abono a cuenta pendiente',
-      previous_debt: prevDebt,
-      new_debt: newDebt,
+      previous_debt: serverPrevDebt,
+      new_debt: serverNewDebt,
+      created_at: createdAt,
     })
     .select('*')
     .single();
@@ -830,6 +869,7 @@ export interface CompleteSaleInput {
   discount: number;
   total: number;
   paymentMethod: PaymentMethod;
+  paymentDetails?: PaymentSplitLeg[] | null;
   amountReceived?: number | null;
   changeAmount?: number | null;
   appliedRateType?: RateType | null;
@@ -837,14 +877,16 @@ export interface CompleteSaleInput {
   localCurrencySymbol?: string | null;
   localTotal?: number | null;
   existingSalesCount: number;
+  saleNumberOverride?: string;
+  createdAtOverride?: string;
 }
 
 export async function completeSaleRecord(
   input: CompleteSaleInput,
   demoMode: boolean
 ): Promise<Sale> {
-  const saleNumber = generateSaleNumber(input.existingSalesCount);
-  const now = new Date().toISOString();
+  const saleNumber = input.saleNumberOverride || generateSaleNumber(input.existingSalesCount);
+  const now = input.createdAtOverride || new Date().toISOString();
 
   if (demoMode || !supabase) {
     const db = readLocalDb();
@@ -870,6 +912,7 @@ export async function completeSaleRecord(
       discount: roundMoney(input.discount),
       total: roundMoney(input.total),
       payment_method: input.paymentMethod,
+      payment_details: input.paymentDetails ?? null,
       amount_received: input.amountReceived ?? null,
       change_amount: input.changeAmount ?? null,
       applied_rate_type: input.appliedRateType ?? null,
@@ -905,13 +948,18 @@ export async function completeSaleRecord(
       }
     }
 
-    // Increase customer debt if credit sale
-    if (input.paymentMethod === 'credit' && input.customerId) {
+    // Increase customer debt if credit sale (full or mixed credit leg)
+    const demoCreditDelta = getSaleCreditUsdAmount(
+      input.paymentMethod,
+      input.total,
+      input.paymentDetails
+    );
+    if (demoCreditDelta > 0 && input.customerId) {
       const cIdx = db.customers.findIndex((c) => c.id === input.customerId);
       if (cIdx !== -1) {
         db.customers[cIdx] = {
           ...db.customers[cIdx],
-          current_debt: roundMoney(db.customers[cIdx].current_debt + input.total),
+          current_debt: roundMoney(db.customers[cIdx].current_debt + demoCreditDelta),
         };
       }
     }
@@ -920,7 +968,20 @@ export async function completeSaleRecord(
     return sale;
   }
 
-  // Supabase persistence
+  // Supabase persistence — idempotency guard for offline-queued sales
+  if (input.saleNumberOverride) {
+    const { data: existingSale } = await supabase
+      .from('sales')
+      .select('*, sale_items(*)')
+      .eq('store_id', input.storeId)
+      .eq('sale_number', saleNumber)
+      .maybeSingle();
+
+    if (existingSale) {
+      return normalizeSale(existingSale);
+    }
+  }
+
   const { data: saleRow, error: saleErr } = await supabase
     .from('sales')
     .insert({
@@ -931,6 +992,7 @@ export async function completeSaleRecord(
       discount: roundMoney(input.discount),
       total: roundMoney(input.total),
       payment_method: input.paymentMethod,
+      payment_details: input.paymentDetails ?? null,
       amount_received: input.amountReceived ?? null,
       change_amount: input.changeAmount ?? null,
       applied_rate_type: input.appliedRateType ?? null,
@@ -938,6 +1000,7 @@ export async function completeSaleRecord(
       local_currency_symbol: input.localCurrencySymbol ?? null,
       local_total: input.localTotal !== undefined && input.localTotal !== null ? roundMoney(input.localTotal) : null,
       status: 'completed',
+      created_at: now,
     })
     .select('*')
     .single();
@@ -961,9 +1024,19 @@ export async function completeSaleRecord(
 
   if (itemsErr) throw new Error(itemsErr.message);
 
-  // Update product stock + insert inventory movements
+  // Update product stock + insert inventory movements (read latest stock when syncing offline)
   for (const item of input.items) {
-    const prevStock = Number(item.product.current_stock);
+    let prevStock = Number(item.product.current_stock);
+    if (input.saleNumberOverride) {
+      const { data: liveProd } = await supabase
+        .from('products')
+        .select('current_stock')
+        .eq('id', item.product.id)
+        .maybeSingle();
+      if (liveProd && liveProd.current_stock !== null && liveProd.current_stock !== undefined) {
+        prevStock = Number(liveProd.current_stock);
+      }
+    }
     const newStock = Math.max(0, Number((prevStock - item.quantity).toFixed(3)));
     await supabase
       .from('products')
@@ -978,18 +1051,24 @@ export async function completeSaleRecord(
       previous_stock: prevStock,
       new_stock: newStock,
       reason: `Venta ${saleNumber}`,
+      created_at: now,
     });
   }
 
-  // Update customer debt if credit
-  if (input.paymentMethod === 'credit' && input.customerId) {
+  // Update customer debt if credit (full or mixed credit leg)
+  const creditDelta = getSaleCreditUsdAmount(
+    input.paymentMethod,
+    input.total,
+    input.paymentDetails
+  );
+  if (creditDelta > 0 && input.customerId) {
     const { data: custRow } = await supabase
       .from('customers')
       .select('current_debt')
       .eq('id', input.customerId)
       .single();
     if (custRow) {
-      const nextDebt = roundMoney(Number(custRow.current_debt || 0) + input.total);
+      const nextDebt = roundMoney(Number(custRow.current_debt || 0) + creditDelta);
       await supabase
         .from('customers')
         .update({ current_debt: nextDebt })
@@ -1989,6 +2068,9 @@ function normalizeSale(raw: Record<string, unknown>): Sale {
     discount: Number(raw.discount || 0),
     total: Number(raw.total || 0),
     payment_method: (raw.payment_method as PaymentMethod) || 'cash',
+    payment_details: Array.isArray(raw.payment_details)
+      ? (raw.payment_details as PaymentSplitLeg[])
+      : null,
     amount_received:
       raw.amount_received !== null && raw.amount_received !== undefined
         ? Number(raw.amount_received)

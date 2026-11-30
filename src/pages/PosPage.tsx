@@ -4,8 +4,14 @@ import {
   AlertCircle,
   ArrowLeftRight,
   Banknote,
+  CalendarClock,
   Camera,
+  Check,
+  Coins,
+  Copy,
   CreditCard,
+  Fingerprint,
+  Layers,
   Lock,
   Minus,
   Package,
@@ -19,13 +25,23 @@ import {
   Trash2,
   UserCheck,
   Users,
+  Wallet,
   X,
+  Zap,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useApp } from '@/context/AppContext';
 import { BarcodeScannerModal } from '@/components/BarcodeScannerModal';
 import { ReceiptModal } from '@/components/ReceiptModal';
-import { CartItem, PaymentMethod, Product, RateType, Sale } from '@/types/database';
+import {
+  CanonicalPaymentMethod,
+  CartItem,
+  PaymentMethod,
+  PaymentSplitLeg,
+  Product,
+  RateType,
+  Sale,
+} from '@/types/database';
 import {
   formatCurrency,
   formatLocalAmount,
@@ -35,11 +51,20 @@ import {
   getEffectiveUnitPrice,
   getLocalCurrencySymbol,
   getStoreRate,
+  isBolivaresMethod,
+  isCashPaymentMethod,
   isDecimalUnit,
+  normalizeCanonicalPaymentMethod,
+  PAYMENT_METHOD_LABELS,
   RATE_TYPE_SHORT,
   roundMoney,
 } from '@/utils/format';
 import { getSubscriptionState } from '@/utils/subscription';
+import {
+  clearPosCartDraft,
+  loadPosCartDraft,
+  savePosCartDraft,
+} from '@/lib/offlineSync';
 
 export function PosPage() {
   const { store, categories, products, customers, completeSale } = useApp();
@@ -57,17 +82,24 @@ export function PosPage() {
   // Scanner & Modals
   const [scannerOpen, setScannerOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('efectivo_usd');
   const [selectedRateType, setSelectedRateType] = useState<RateType>(
     store?.default_pos_rate_type || 'bcv'
   );
   const [cashInputCurrency, setCashInputCurrency] = useState<'usd' | 'local'>('usd');
   const [amountReceived, setAmountReceived] = useState<string>('');
+  const [copiedAmountKey, setCopiedAmountKey] = useState<string | null>(null);
+  const [casheaDownpayment, setCasheaDownpayment] = useState<string>('');
+  const [mixLeg1Method, setMixLeg1Method] = useState<CanonicalPaymentMethod>('biopago');
+  const [mixLeg1Currency, setMixLeg1Currency] = useState<'usd' | 'local'>('local');
+  const [mixLeg1Amount, setMixLeg1Amount] = useState<string>('');
+  const [mixLeg2Method, setMixLeg2Method] = useState<CanonicalPaymentMethod>('efectivo_usd');
   const [processingSale, setProcessingSale] = useState(false);
   const [completedSale, setCompletedSale] = useState<Sale | null>(null);
   const [completedSaleCustomerId, setCompletedSaleCustomerId] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const draftRestoredStoreIdRef = useRef<string | null>(null);
   const currency = store?.currency_symbol || '$';
   const localSymbol = getLocalCurrencySymbol(store);
   const bcvRate = getStoreRate(store, 'bcv');
@@ -77,12 +109,91 @@ export function PosPage() {
     selectedRateType
   );
 
-  // Sync default POS rate when store preference changes (outside checkout)
+  // Restauración anti-apagón del carrito y sesión de caja desde localStorage (aislado por store.id)
   useEffect(() => {
-    if (store?.default_pos_rate_type && !checkoutOpen) {
+    if (!store?.id || products.length === 0) return;
+    if (draftRestoredStoreIdRef.current === store.id) return;
+    draftRestoredStoreIdRef.current = store.id;
+
+    const draft = loadPosCartDraft(store.id);
+    if (!draft) return;
+
+    const productMap = new Map(products.map((p) => [p.id, p]));
+    const restoredItems: CartItem[] = [];
+    for (const item of draft.items) {
+      const prod = productMap.get(item.productId);
+      if (prod && prod.is_active && prod.current_stock > 0 && item.quantity > 0) {
+        restoredItems.push({
+          product: prod,
+          quantity: Number(Math.min(item.quantity, prod.current_stock).toFixed(3)),
+        });
+      }
+    }
+
+    if (restoredItems.length > 0) {
+      setCart(restoredItems);
+    }
+    if (draft.selectedCustomerId) setSelectedCustomerId(draft.selectedCustomerId);
+    if (draft.discountType === 'fixed' || draft.discountType === 'percent') {
+      setDiscountType(draft.discountType);
+    }
+    if (draft.discountInput) setDiscountInput(draft.discountInput);
+    if (draft.paymentMethod) {
+      setPaymentMethod(
+        draft.paymentMethod === 'mixed'
+          ? 'mixed'
+          : normalizeCanonicalPaymentMethod(draft.paymentMethod)
+      );
+    }
+    if (draft.selectedRateType === 'bcv' || draft.selectedRateType === 'usdt') {
+      setSelectedRateType(draft.selectedRateType);
+    }
+
+    if (restoredItems.length > 0) {
+      toast.info('Carrito recuperado automáticamente del respaldo local.', { duration: 3500 });
+    }
+  }, [store?.id, products]);
+
+  // Guardado inmediato en localStorage ante cualquier cambio (anti-apagón)
+  useEffect(() => {
+    if (!store?.id) return;
+    if (draftRestoredStoreIdRef.current !== store.id) return;
+
+    const hasDraftContent =
+      cart.length > 0 ||
+      Boolean(selectedCustomerId) ||
+      Boolean(discountInput.trim());
+
+    if (!hasDraftContent) {
+      clearPosCartDraft(store.id);
+      return;
+    }
+
+    savePosCartDraft(store.id, {
+      items: cart.map((item) => ({ productId: item.product.id, quantity: item.quantity })),
+      selectedCustomerId,
+      discountType,
+      discountInput,
+      paymentMethod,
+      selectedRateType,
+      updatedAt: new Date().toISOString(),
+    });
+  }, [
+    store?.id,
+    cart,
+    selectedCustomerId,
+    discountType,
+    discountInput,
+    paymentMethod,
+    selectedRateType,
+  ]);
+
+  // Sync default POS rate when store preference changes (only when cart is empty)
+  useEffect(() => {
+    if (store?.default_pos_rate_type && !checkoutOpen && cart.length === 0) {
       setSelectedRateType(store.default_pos_rate_type);
     }
-  }, [store?.default_pos_rate_type, checkoutOpen]);
+  }, [store?.default_pos_rate_type, checkoutOpen, cart.length]);
 
   // Keep autofocus on search for USB barcode scanner
   useEffect(() => {
@@ -221,7 +332,6 @@ export function PosPage() {
       toast.error('El carrito está vacío.');
       return;
     }
-    setPaymentMethod('cash');
     setCashInputCurrency('usd');
     setAmountReceived(cartSummary.total.toFixed(2));
     setCheckoutOpen(true);
@@ -237,7 +347,6 @@ export function PosPage() {
           navigate('/suscripcion');
           return;
         }
-        setPaymentMethod('cash');
         setCashInputCurrency('usd');
         setAmountReceived(cartSummary.total.toFixed(2));
         setCheckoutOpen(true);
@@ -295,8 +404,95 @@ export function PosPage() {
     }
   };
 
+  const isCashMethod = isCashPaymentMethod(paymentMethod);
+  const bcvTerminalRate = bcvRate > 0 ? bcvRate : activeRate;
+  const bcvTerminalAmountVes =
+    bcvTerminalRate > 0 ? roundMoney(cartSummary.total * bcvTerminalRate) : null;
+
+  // Cálculos Cashea (inicial opcional + cuotas financiadas)
+  const rawCasheaDown = parseFloat(casheaDownpayment.replace(',', '.')) || 0;
+  const casheaDownUsd = roundMoney(Math.min(Math.max(0, rawCasheaDown), cartSummary.total));
+  const casheaFinancedUsd = roundMoney(Math.max(0, cartSummary.total - casheaDownUsd));
+  const casheaDownVes =
+    bcvTerminalRate > 0 && casheaDownUsd > 0
+      ? roundMoney(casheaDownUsd * bcvTerminalRate)
+      : null;
+  const casheaInstallmentUsd = casheaFinancedUsd > 0 ? roundMoney(casheaFinancedUsd / 3) : 0;
+
+  const handleCopyPlainNumber = async (val: number, key: string) => {
+    const plain = val.toFixed(2);
+    try {
+      await navigator.clipboard.writeText(plain);
+      setCopiedAmountKey(key);
+      toast.success(`Monto ${plain} copiado (listo para terminal).`);
+      window.setTimeout(() => setCopiedAmountKey(null), 2000);
+    } catch {
+      toast.info(`Monto exacto: ${plain}`);
+    }
+  };
+
+  const handleSelectPaymentMethod = (nextMethod: PaymentMethod) => {
+    setPaymentMethod(nextMethod);
+    const rateForBs = bcvRate > 0 ? bcvRate : activeRate;
+    if (isBolivaresMethod(nextMethod) && bcvRate > 0) {
+      setSelectedRateType('bcv');
+    }
+    if ((nextMethod === 'efectivo_bs' || nextMethod === 'cash_ves') && rateForBs > 0) {
+      setCashInputCurrency('local');
+      setAmountReceived(roundMoney(cartSummary.total * rateForBs).toFixed(2));
+    } else if (nextMethod === 'efectivo_usd' || nextMethod === 'cash') {
+      setCashInputCurrency('usd');
+      setAmountReceived(cartSummary.total.toFixed(2));
+    } else if (nextMethod === 'mixed') {
+      const nextCurr = isBolivaresMethod(mixLeg1Method) && activeRate > 0 ? 'local' : 'usd';
+      setMixLeg1Currency(nextCurr);
+    }
+  };
+
+  // Cálculos Pago Mixto (2 métodos)
+  const mixRate = activeRate > 0 ? activeRate : bcvRate;
+  const rawLeg1 = parseFloat(mixLeg1Amount.replace(',', '.')) || 0;
+  const mixLeg1Usd =
+    mixLeg1Currency === 'local'
+      ? mixRate > 0
+        ? roundMoney(rawLeg1 / mixRate)
+        : 0
+      : roundMoney(rawLeg1);
+  const mixLeg1Ves =
+    mixLeg1Currency === 'local'
+      ? roundMoney(rawLeg1)
+      : mixRate > 0
+      ? roundMoney(rawLeg1 * mixRate)
+      : null;
+
+  const mixLeg2Usd = roundMoney(Math.max(0, cartSummary.total - mixLeg1Usd));
+  const mixLeg2Ves =
+    mixRate > 0
+      ? localTotalNum !== null && mixLeg1Ves !== null
+        ? roundMoney(Math.max(0, localTotalNum - mixLeg1Ves))
+        : roundMoney(mixLeg2Usd * mixRate)
+      : null;
+
+  const isMixedValid =
+    paymentMethod !== 'mixed' ||
+    (mixLeg1Usd > 0.009 && mixLeg2Usd > 0.009 && mixLeg1Usd < cartSummary.total);
+
+  const involvesCredit =
+    paymentMethod === 'credit' ||
+    (paymentMethod === 'mixed' &&
+      (mixLeg1Method === 'credit' || mixLeg2Method === 'credit'));
+  const mixedCreditUsd =
+    paymentMethod === 'credit'
+      ? cartSummary.total
+      : paymentMethod === 'mixed'
+      ? roundMoney(
+          (mixLeg1Method === 'credit' ? mixLeg1Usd : 0) +
+            (mixLeg2Method === 'credit' ? mixLeg2Usd : 0)
+        )
+      : 0;
+
   const creditProjectedDebt = selectedCustomer
-    ? roundMoney(selectedCustomer.current_debt + cartSummary.total)
+    ? roundMoney(selectedCustomer.current_debt + mixedCreditUsd)
     : 0;
   const exceedsCreditLimit =
     selectedCustomer !== null &&
@@ -305,14 +501,53 @@ export function PosPage() {
 
   const handleConfirmSale = async () => {
     if (cart.length === 0) return;
-    if (paymentMethod === 'cash' && !isCashSufficient) {
+    if (isCashMethod && !isCashSufficient) {
       toast.error('El monto recibido en efectivo es menor al total a pagar.');
       return;
     }
-    if (paymentMethod === 'credit' && !selectedCustomerId) {
-      toast.error('Selecciona un cliente registrado para registrar una venta a Crédito / Fiado.');
+    if (paymentMethod === 'mixed' && !isMixedValid) {
+      toast.error('Ingresa un monto parcial válido mayor a 0 y menor al total para dividir el Pago Mixto.');
       return;
     }
+    if (involvesCredit && !selectedCustomerId) {
+      toast.error('Selecciona un cliente registrado para registrar el saldo a Crédito / Fiado.');
+      return;
+    }
+
+    const paymentDetails: PaymentSplitLeg[] | null =
+      paymentMethod === 'mixed'
+        ? [
+            {
+              method: mixLeg1Method,
+              amount_usd: mixLeg1Usd,
+              amount_ves: mixLeg1Ves,
+              input_currency: mixLeg1Currency,
+              rate_type: mixRate > 0 ? effectiveRateType : null,
+              rate: mixRate > 0 ? mixRate : null,
+            },
+            {
+              method: mixLeg2Method,
+              amount_usd: mixLeg2Usd,
+              amount_ves: mixLeg2Ves,
+              input_currency: isBolivaresMethod(mixLeg2Method) ? 'local' : 'usd',
+              rate_type: mixRate > 0 ? effectiveRateType : null,
+              rate: mixRate > 0 ? mixRate : null,
+            },
+          ]
+        : paymentMethod === 'cashea' && casheaDownUsd > 0
+        ? [
+            {
+              method: 'cashea',
+              amount_usd: cartSummary.total,
+              amount_ves: bcvTerminalAmountVes,
+              input_currency: 'usd',
+              rate_type: activeRate > 0 ? effectiveRateType : null,
+              rate: activeRate > 0 ? activeRate : null,
+              cashea_downpayment_usd: casheaDownUsd,
+              cashea_financed_usd: casheaFinancedUsd,
+            },
+          ]
+        : null;
 
     setProcessingSale(true);
     try {
@@ -327,24 +562,34 @@ export function PosPage() {
         discount: cartSummary.discountAmount,
         total: cartSummary.total,
         paymentMethod,
-        amountReceived: paymentMethod === 'cash' ? receivedUsd : null,
-        changeAmount: paymentMethod === 'cash' ? changeAmountUsd : null,
+        paymentDetails,
+        amountReceived: isCashMethod ? receivedUsd : null,
+        changeAmount: isCashMethod ? changeAmountUsd : null,
         appliedRateType: activeRate > 0 ? effectiveRateType : null,
         appliedExchangeRate: activeRate > 0 ? activeRate : null,
         localCurrencySymbol: activeRate > 0 ? localSymbol : null,
         localTotal: localTotalNum,
       });
 
+      if (store?.id) {
+        clearPosCartDraft(store.id);
+      }
       setCompletedSaleCustomerId(selectedCustomerId || null);
       setCompletedSale(sale);
       setCheckoutOpen(false);
       setCart([]);
       setDiscountInput('');
+      setDiscountType('fixed');
       setSelectedCustomerId('');
+      setPaymentMethod('efectivo_usd');
+      setCasheaDownpayment('');
+      setMixLeg1Amount('');
       setCashInputCurrency('usd');
       setSelectedRateType(store?.default_pos_rate_type || 'bcv');
       setMobileTab('catalog');
-      toast.success(`Venta ${sale.sale_number} registrada con éxito.`);
+      if (!sale.sale_number.startsWith('V-OFF-')) {
+        toast.success(`Venta ${sale.sale_number} registrada con éxito.`);
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Error al procesar la venta');
     } finally {
@@ -979,36 +1224,399 @@ export function PosPage() {
                 )}
               </div>
 
-              {/* Payment Method Grid */}
-              <div className="grid grid-cols-2 gap-2.5">
+              {/* Payment Method Grid (10 Venezuelan POS methods including BiopagoBDV, Cashea, Zelle, USDT & Pago Mixto) */}
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                 {[
-                  { id: 'cash' as PaymentMethod, label: 'Efectivo', icon: Banknote },
-                  { id: 'transfer' as PaymentMethod, label: 'Transf. / Pago Móvil', icon: Smartphone },
-                  { id: 'card' as PaymentMethod, label: 'Punto / Tarjeta', icon: CreditCard },
-                  { id: 'credit' as PaymentMethod, label: 'Crédito / Fiado', icon: UserCheck },
+                  { id: 'biopago' as PaymentMethod, label: 'BiopagoBDV', icon: Fingerprint, accent: 'teal' },
+                  { id: 'pago_movil' as PaymentMethod, label: 'Pago Móvil', icon: Smartphone, accent: 'indigo' },
+                  { id: 'punto_venta' as PaymentMethod, label: 'Punto / Débito', icon: CreditCard, accent: 'indigo' },
+                  { id: 'efectivo_usd' as PaymentMethod, label: 'Efectivo USD $', icon: Banknote, accent: 'indigo' },
+                  { id: 'efectivo_bs' as PaymentMethod, label: 'Efectivo Bs.', icon: Coins, accent: 'indigo' },
+                  { id: 'cashea' as PaymentMethod, label: 'Cashea', icon: CalendarClock, accent: 'amber' },
+                  { id: 'zelle' as PaymentMethod, label: 'Zelle', icon: Zap, accent: 'purple' },
+                  { id: 'usdt' as PaymentMethod, label: 'Binance / USDT', icon: Wallet, accent: 'emerald' },
+                  { id: 'credit' as PaymentMethod, label: 'Crédito / Fiado', icon: UserCheck, accent: 'rose' },
+                  { id: 'mixed' as PaymentMethod, label: 'Pago Mixto', icon: Layers, accent: 'purple' },
                 ].map((m) => {
                   const Icon = m.icon;
                   const active = paymentMethod === m.id;
+                  const activeClass =
+                    m.accent === 'teal'
+                      ? 'border-teal-600 bg-teal-50 text-teal-900 ring-2 ring-teal-500/20'
+                      : m.accent === 'purple'
+                      ? 'border-purple-600 bg-purple-50 text-purple-900 ring-2 ring-purple-500/20'
+                      : m.accent === 'emerald'
+                      ? 'border-emerald-600 bg-emerald-50 text-emerald-900 ring-2 ring-emerald-500/20'
+                      : m.accent === 'amber'
+                      ? 'border-amber-500 bg-amber-50 text-amber-900 ring-2 ring-amber-500/20'
+                      : m.accent === 'rose'
+                      ? 'border-rose-500 bg-rose-50 text-rose-900 ring-2 ring-rose-500/20'
+                      : 'border-indigo-600 bg-indigo-50 text-indigo-800 ring-2 ring-indigo-500/20';
+
                   return (
                     <button
                       key={m.id}
                       type="button"
-                      onClick={() => setPaymentMethod(m.id)}
-                      className={`flex items-center gap-2.5 rounded-xl border p-3.5 text-left text-xs font-bold transition ${
+                      onClick={() => handleSelectPaymentMethod(m.id)}
+                      className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border p-2.5 text-center text-[11px] font-bold transition ${
                         active
-                          ? 'border-indigo-600 bg-indigo-50 text-indigo-800 ring-2 ring-indigo-500/20'
+                          ? activeClass
                           : 'border-slate-200 text-slate-700 hover:bg-slate-50'
                       }`}
                     >
-                      <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-indigo-600' : 'text-slate-400'}`} />
-                      <span>{m.label}</span>
+                      <Icon
+                        className={`h-4 w-4 shrink-0 ${
+                          active
+                            ? m.accent === 'teal'
+                              ? 'text-teal-600'
+                              : m.accent === 'purple'
+                              ? 'text-purple-600'
+                              : m.accent === 'emerald'
+                              ? 'text-emerald-600'
+                              : m.accent === 'amber'
+                              ? 'text-amber-600'
+                              : m.accent === 'rose'
+                              ? 'text-rose-600'
+                              : 'text-indigo-600'
+                            : 'text-slate-400'
+                        }`}
+                      />
+                      <span className="leading-tight">{m.label}</span>
                     </button>
                   );
                 })}
               </div>
 
-              {/* Cash Change Calculator */}
-              {paymentMethod === 'cash' && (
+              {/* Exact Bolívares Amount Box with 1-Tap Copy for BiopagoBDV / Pago Móvil / Punto / Efectivo Bs */}
+              {isBolivaresMethod(paymentMethod) && bcvTerminalAmountVes !== null && (
+                <div
+                  className={`rounded-xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                    paymentMethod === 'biopago'
+                      ? 'border-teal-300 bg-teal-50/70'
+                      : 'border-indigo-200 bg-indigo-50/60'
+                  }`}
+                >
+                  <div>
+                    <p
+                      className={`text-[11px] font-bold uppercase tracking-wider ${
+                        paymentMethod === 'biopago' ? 'text-teal-800' : 'text-indigo-700'
+                      }`}
+                    >
+                      Monto exacto para {PAYMENT_METHOD_LABELS[paymentMethod]} (BCV{' '}
+                      {formatRateNumber(bcvTerminalRate)})
+                    </p>
+                    <p
+                      className={`mt-0.5 text-2xl font-extrabold ${
+                        paymentMethod === 'biopago' ? 'text-teal-950' : 'text-indigo-950'
+                      }`}
+                    >
+                      {formatCurrency(bcvTerminalAmountVes, localSymbol)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyPlainNumber(bcvTerminalAmountVes, 'terminal-main')}
+                    className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-bold transition shadow-xs shrink-0 ${
+                      copiedAmountKey === 'terminal-main'
+                        ? 'bg-emerald-600 text-white'
+                        : paymentMethod === 'biopago'
+                        ? 'bg-teal-600 text-white hover:bg-teal-700'
+                        : 'bg-indigo-600 text-white hover:bg-indigo-700'
+                    }`}
+                  >
+                    {copiedAmountKey === 'terminal-main' ? (
+                      <>
+                        <Check className="h-4 w-4" />
+                        ¡Copiado ({bcvTerminalAmountVes.toFixed(2)})!
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4" />
+                        Copiar {bcvTerminalAmountVes.toFixed(2)}
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+
+              {/* Asistente Cashea (Inicial opcional en tienda + saldo financiado en cuotas) */}
+              {paymentMethod === 'cashea' && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50/60 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-extrabold text-amber-900">
+                        Asistente Cashea (Inicial + Cuotas)
+                      </p>
+                      <p className="text-[11px] text-amber-700">
+                        Opcional: registra la inicial cobrada en tienda para reflejarla en el ticket.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {[40, 50, 60].map((pct) => (
+                        <button
+                          key={pct}
+                          type="button"
+                          onClick={() =>
+                            setCasheaDownpayment(
+                              roundMoney((cartSummary.total * pct) / 100).toFixed(2)
+                            )
+                          }
+                          className="rounded-lg border border-amber-300 bg-white px-2 py-0.5 text-[11px] font-bold text-amber-800 hover:bg-amber-100"
+                        >
+                          {pct}%
+                        </button>
+                      ))}
+                      {casheaDownpayment && (
+                        <button
+                          type="button"
+                          onClick={() => setCasheaDownpayment('')}
+                          className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-500 hover:bg-slate-100"
+                        >
+                          Limpiar
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-bold uppercase text-amber-800">
+                        Inicial cobrada ({currency})
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        max={cartSummary.total}
+                        value={casheaDownpayment}
+                        onChange={(e) => setCasheaDownpayment(e.target.value)}
+                        placeholder={`Ej. ${roundMoney(cartSummary.total * 0.4).toFixed(2)}`}
+                        className="input-field py-2 text-sm font-extrabold text-amber-950 bg-white"
+                      />
+                    </div>
+
+                    <div className="rounded-xl border border-amber-200 bg-white px-3 py-2 flex flex-col justify-center">
+                      <p className="text-[11px] font-bold uppercase text-slate-500">
+                        Saldo financiado Cashea
+                      </p>
+                      <p className="text-base font-extrabold text-amber-900">
+                        {formatCurrency(casheaFinancedUsd, currency)}
+                      </p>
+                      {casheaInstallmentUsd > 0 && (
+                        <p className="text-[11px] text-slate-500">
+                          Ref: 3 cuotas de {formatCurrency(casheaInstallmentUsd, currency)}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {casheaDownVes !== null && casheaDownVes > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-white px-3 py-2">
+                      <span className="text-xs font-semibold text-amber-900">
+                        Inicial en Bs (BCV {formatRateNumber(bcvTerminalRate)}):{' '}
+                        <strong className="text-sm">
+                          {formatCurrency(casheaDownVes, localSymbol)}
+                        </strong>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyPlainNumber(casheaDownVes, 'cashea-down')}
+                        className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-amber-700"
+                      >
+                        {copiedAmountKey === 'cashea-down' ? (
+                          <>
+                            <Check className="h-3.5 w-3.5" />
+                            ¡Copiado!
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" />
+                            Copiar {casheaDownVes.toFixed(2)}
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Pago Mixto (Split Payment between 2 Methods) */}
+              {paymentMethod === 'mixed' && (
+                <div className="rounded-xl border border-purple-200 bg-purple-50/50 p-4 space-y-3.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-extrabold text-purple-900">
+                      Dividir Cobro en 2 Métodos
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const half =
+                          mixLeg1Currency === 'local' && localTotalNum !== null
+                            ? roundMoney(localTotalNum / 2)
+                            : roundMoney(cartSummary.total / 2);
+                        setMixLeg1Amount(half.toFixed(2));
+                      }}
+                      className="rounded-lg border border-purple-200 bg-white px-2 py-0.5 text-[11px] font-bold text-purple-700 hover:bg-purple-100"
+                    >
+                      50% / 50%
+                    </button>
+                  </div>
+
+                  {/* Pago 1 */}
+                  <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold uppercase text-slate-500">Pago 1</span>
+                      {mixRate > 0 && (
+                        <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
+                          <button
+                            type="button"
+                            onClick={() => setMixLeg1Currency('local')}
+                            className={`rounded-md px-2 py-0.5 ${
+                              mixLeg1Currency === 'local'
+                                ? 'bg-indigo-600 text-white'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            {localSymbol}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setMixLeg1Currency('usd')}
+                            className={`rounded-md px-2 py-0.5 ${
+                              mixLeg1Currency === 'usd'
+                                ? 'bg-indigo-600 text-white'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            {currency}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <select
+                        value={mixLeg1Method}
+                        onChange={(e) => {
+                          const m = e.target.value as CanonicalPaymentMethod;
+                          setMixLeg1Method(m);
+                          if (isBolivaresMethod(m) && mixRate > 0) setMixLeg1Currency('local');
+                          else setMixLeg1Currency('usd');
+                        }}
+                        className="input-field py-2 text-xs font-bold"
+                      >
+                        <option value="biopago">BiopagoBDV</option>
+                        <option value="cashea">Cashea</option>
+                        <option value="pago_movil">Pago Móvil</option>
+                        <option value="punto_venta">Punto de Venta / Débito</option>
+                        <option value="efectivo_usd">Efectivo USD $</option>
+                        <option value="efectivo_bs">Efectivo Bs.</option>
+                        <option value="zelle">Zelle</option>
+                        <option value="usdt">Binance / USDT</option>
+                        <option value="credit">Crédito / Fiado</option>
+                      </select>
+
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={mixLeg1Amount}
+                        onChange={(e) => setMixLeg1Amount(e.target.value)}
+                        placeholder={
+                          mixLeg1Currency === 'local'
+                            ? `Monto en ${localSymbol}`
+                            : `Monto en ${currency}`
+                        }
+                        className="input-field py-2 text-sm font-extrabold text-indigo-700"
+                      />
+                    </div>
+
+                    {mixLeg1Usd > 0 && (
+                      <div className="flex items-center justify-between text-[11px] text-slate-500">
+                        <span>
+                          Equivale a: <strong>{formatCurrency(mixLeg1Usd, currency)}</strong>
+                          {mixLeg1Ves !== null ? ` · ${formatCurrency(mixLeg1Ves, localSymbol)}` : ''}
+                        </span>
+                        {isBolivaresMethod(mixLeg1Method) && mixLeg1Ves && mixLeg1Ves > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleCopyPlainNumber(mixLeg1Ves, 'mix-leg1')}
+                            className="inline-flex items-center gap-1 font-bold text-teal-700 hover:underline"
+                          >
+                            {copiedAmountKey === 'mix-leg1' ? (
+                              <Check className="h-3 w-3" />
+                            ) : (
+                              <Copy className="h-3 w-3" />
+                            )}
+                            Copiar {mixLeg1Ves.toFixed(2)}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Pago 2 (Saldo restante automático) */}
+                  <div className="rounded-xl border border-emerald-200 bg-white p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold uppercase text-emerald-700">
+                        Pago 2 (Saldo Restante)
+                      </span>
+                      <div className="text-right">
+                        <span className="text-sm font-extrabold text-emerald-700">
+                          {formatCurrency(mixLeg2Usd, currency)}
+                        </span>
+                        {mixLeg2Ves !== null && (
+                          <span className="ml-1.5 text-xs font-bold text-indigo-700">
+                            ({formatCurrency(mixLeg2Ves, localSymbol)})
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={mixLeg2Method}
+                        onChange={(e) => setMixLeg2Method(e.target.value as CanonicalPaymentMethod)}
+                        className="input-field py-2 text-xs font-bold flex-1"
+                      >
+                        <option value="efectivo_usd">Efectivo USD $</option>
+                        <option value="efectivo_bs">Efectivo Bs.</option>
+                        <option value="pago_movil">Pago Móvil</option>
+                        <option value="biopago">BiopagoBDV</option>
+                        <option value="punto_venta">Punto de Venta / Débito</option>
+                        <option value="cashea">Cashea</option>
+                        <option value="zelle">Zelle</option>
+                        <option value="usdt">Binance / USDT</option>
+                        <option value="credit">Crédito / Fiado</option>
+                      </select>
+
+                      {isBolivaresMethod(mixLeg2Method) && mixLeg2Ves && mixLeg2Ves > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleCopyPlainNumber(mixLeg2Ves, 'mix-leg2')}
+                          className="btn-secondary py-2 px-2.5 text-[11px] text-teal-700 border-teal-200 bg-teal-50/70 shrink-0"
+                        >
+                          {copiedAmountKey === 'mix-leg2' ? (
+                            <Check className="h-3.5 w-3.5" />
+                          ) : (
+                            <Copy className="h-3.5 w-3.5" />
+                          )}
+                          {mixLeg2Ves.toFixed(2)}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {rawLeg1 > 0 && !isMixedValid && (
+                    <p className="text-[11px] font-semibold text-rose-600">
+                      El Pago 1 debe ser mayor a 0 y menor al total ({formatCurrency(cartSummary.total, currency)}).
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* Cash Change Calculator (Efectivo USD o Efectivo Bs) */}
+              {isCashMethod && (
                 <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
@@ -1128,12 +1736,12 @@ export function PosPage() {
                 </div>
               )}
 
-              {/* Credit / Fiado Customer Selector */}
-              {paymentMethod === 'credit' && (
+              {/* Credit / Fiado Customer Selector (applies to full credit OR mixed sale with credit leg) */}
+              {involvesCredit && (
                 <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-4 space-y-3">
                   <div>
                     <label className="block text-xs font-bold text-amber-900 mb-1.5">
-                      Cliente Asociado al Fiado *
+                      Cliente Asociado al Fiado ({formatCurrency(mixedCreditUsd, currency)}) *
                     </label>
                     <select
                       value={selectedCustomerId}
@@ -1195,8 +1803,9 @@ export function PosPage() {
                 type="button"
                 disabled={
                   processingSale ||
-                  (paymentMethod === 'cash' && !isCashSufficient) ||
-                  (paymentMethod === 'credit' && !selectedCustomerId)
+                  (isCashMethod && !isCashSufficient) ||
+                  (paymentMethod === 'mixed' && !isMixedValid) ||
+                  (involvesCredit && !selectedCustomerId)
                 }
                 onClick={handleConfirmSale}
                 className="btn-emerald px-6"

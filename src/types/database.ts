@@ -1,7 +1,32 @@
 export type UnitType = 'unit' | 'box' | 'kg' | 'liter';
 export type MovementType = 'purchase' | 'sale' | 'loss' | 'adjustment';
-export type PaymentMethod = 'cash' | 'transfer' | 'card' | 'credit';
+export type CanonicalPaymentMethod =
+  | 'efectivo_usd'
+  | 'efectivo_bs'
+  | 'pago_movil'
+  | 'biopago'
+  | 'punto_venta'
+  | 'cashea'
+  | 'zelle'
+  | 'usdt'
+  | 'credit';
+
+export type LegacyPaymentMethod = 'cash' | 'cash_ves' | 'transfer' | 'card' | 'zelle_usdt';
+
+export type PaymentMethod = CanonicalPaymentMethod | LegacyPaymentMethod | 'mixed';
+export type SinglePaymentMethod = Exclude<PaymentMethod, 'mixed'>;
 export type SaleStatus = 'completed' | 'voided';
+
+export interface PaymentSplitLeg {
+  method: SinglePaymentMethod;
+  amount_usd: number;
+  amount_ves: number | null;
+  input_currency: 'usd' | 'local';
+  rate_type?: RateType | null;
+  rate?: number | null;
+  cashea_downpayment_usd?: number | null;
+  cashea_financed_usd?: number | null;
+}
 export type RateType = 'bcv' | 'usdt';
 export type SubscriptionStatus =
   | 'trial_pending'
@@ -128,6 +153,7 @@ export interface Sale {
   discount: number;
   total: number;
   payment_method: PaymentMethod;
+  payment_details?: PaymentSplitLeg[] | null;
   amount_received?: number | null;
   change_amount?: number | null;
   applied_rate_type?: RateType | null;

@@ -7,6 +7,7 @@ import {
   formatRateNumber,
   formatSecondaryCurrency,
   getLocalCurrencySymbol,
+  getSalePaymentBreakdown,
   PAYMENT_METHOD_LABELS,
   RATE_TYPE_SHORT,
   roundMoney,
@@ -46,9 +47,34 @@ export function ReceiptModal({
       ? formatCurrency(roundMoney(sale.total * appliedRate), localSymbol)
       : formatSecondaryCurrency(sale.total, store);
 
+  const isCashSale =
+    sale.payment_method === 'efectivo_usd' ||
+    sale.payment_method === 'efectivo_bs' ||
+    sale.payment_method === 'cash' ||
+    sale.payment_method === 'cash_ves';
+
   const changeLocal =
-    sale.payment_method === 'cash' && (sale.change_amount || 0) > 0 && appliedRate
+    isCashSale && (sale.change_amount || 0) > 0 && appliedRate
       ? formatLocalAmount(sale.change_amount || 0, appliedRate, localSymbol)
+      : null;
+
+  const isMixedPayment =
+    sale.payment_method === 'mixed' &&
+    Array.isArray(sale.payment_details) &&
+    sale.payment_details.length > 0;
+  const paymentBreakdown = isMixedPayment ? getSalePaymentBreakdown(sale) : [];
+
+  const casheaInfo =
+    sale.payment_method === 'cashea' &&
+    Array.isArray(sale.payment_details) &&
+    sale.payment_details[0]?.cashea_downpayment_usd &&
+    sale.payment_details[0].cashea_downpayment_usd > 0
+      ? {
+          downpaymentUsd: sale.payment_details[0].cashea_downpayment_usd,
+          financedUsd:
+            sale.payment_details[0].cashea_financed_usd ??
+            roundMoney(Math.max(0, sale.total - sale.payment_details[0].cashea_downpayment_usd)),
+        }
       : null;
 
   const rateDetailText =
@@ -71,7 +97,20 @@ export function ReceiptModal({
       `*Ticket:* ${sale.sale_number}`,
       `*Fecha:* ${formatDateTime(sale.created_at)}`,
       `*Cliente:* ${customer ? customer.name : 'Cliente General'}`,
-      `*Pago:* ${PAYMENT_METHOD_LABELS[sale.payment_method]}`,
+      `*Método:* ${PAYMENT_METHOD_LABELS[sale.payment_method]}`,
+      ...paymentBreakdown.map((leg) => {
+        const vesPart =
+          leg.amount_ves && leg.amount_ves > 0
+            ? ` (${formatCurrency(leg.amount_ves, localSymbol)})`
+            : '';
+        return `  ↳ ${PAYMENT_METHOD_LABELS[leg.method]}: ${formatCurrency(
+          leg.amount_usd,
+          store.currency_symbol
+        )}${vesPart}`;
+      }),
+      casheaInfo
+        ? `  ↳ Inicial cobrada: ${formatCurrency(casheaInfo.downpaymentUsd, store.currency_symbol)} | Financiado Cashea: ${formatCurrency(casheaInfo.financedUsd, store.currency_symbol)}`
+        : '',
       rateDetailText ? `*Tasa aplicada:* ${rateDetailText}` : '',
       `--------------------------`,
       ...(sale.items || []).map(
@@ -83,7 +122,7 @@ export function ReceiptModal({
       sale.discount > 0 ? `Descuento: -${formatCurrency(sale.discount, store.currency_symbol)}` : '',
       `*TOTAL: ${formatCurrency(sale.total, store.currency_symbol)}*`,
       secondaryTotal ? `*Equivalente (${localSymbol}):* ${secondaryTotal}` : '',
-      sale.payment_method === 'cash' && sale.amount_received
+      isCashSale && sale.amount_received
         ? `Recibido: ${formatCurrency(sale.amount_received, store.currency_symbol)} | Vuelto: ${formatCurrency(sale.change_amount || 0, store.currency_symbol)}${changeLocal ? ` (${changeLocal})` : ''}`
         : '',
       `--------------------------`,
@@ -161,9 +200,42 @@ export function ReceiptModal({
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">Pago:</span>
-                <span className="font-medium">{PAYMENT_METHOD_LABELS[sale.payment_method]}</span>
+                <span className="text-slate-500">Método:</span>
+                <span className="font-bold text-slate-900">
+                  {PAYMENT_METHOD_LABELS[sale.payment_method]}
+                </span>
               </div>
+              {isMixedPayment && (
+                <div className="mt-1 pt-1 border-t border-dotted border-slate-200 space-y-0.5 text-[10px]">
+                  {paymentBreakdown.map((leg, idx) => (
+                    <div key={`${leg.method}-${idx}`} className="flex justify-between gap-2">
+                      <span className="text-slate-600">• {PAYMENT_METHOD_LABELS[leg.method]}:</span>
+                      <span className="font-semibold text-slate-900 text-right">
+                        {formatCurrency(leg.amount_usd, store.currency_symbol)}
+                        {leg.amount_ves && leg.amount_ves > 0
+                          ? ` (${formatCurrency(leg.amount_ves, localSymbol)})`
+                          : ''}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {casheaInfo && (
+                <div className="mt-1 pt-1 border-t border-dotted border-slate-200 space-y-0.5 text-[10px]">
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">• Inicial cobrada:</span>
+                    <span className="font-semibold text-slate-900">
+                      {formatCurrency(casheaInfo.downpaymentUsd, store.currency_symbol)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">• Financiado Cashea:</span>
+                    <span className="font-semibold text-slate-900">
+                      {formatCurrency(casheaInfo.financedUsd, store.currency_symbol)}
+                    </span>
+                  </div>
+                </div>
+              )}
               {appliedRate && (
                 <div className="flex justify-between">
                   <span className="text-slate-500">Tasa aplicada:</span>
@@ -232,7 +304,7 @@ export function ReceiptModal({
                   </span>
                 </div>
               )}
-              {sale.payment_method === 'cash' &&
+              {isCashSale &&
                 sale.amount_received !== null &&
                 sale.amount_received !== undefined && (
                   <div className="pt-1.5 mt-1 border-t border-dashed border-slate-200 space-y-0.5 text-[11px]">

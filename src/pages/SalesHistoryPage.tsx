@@ -1,22 +1,35 @@
 import { useMemo, useState } from 'react';
-import { Receipt, Search, ShoppingBag, TrendingUp } from 'lucide-react';
+import {
+  Calculator,
+  Calendar,
+  Fingerprint,
+  Receipt,
+  Search,
+  ShoppingBag,
+  TrendingUp,
+} from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { ReceiptModal } from '@/components/ReceiptModal';
 import { TableSkeleton } from '@/components/Skeleton';
-import { PaymentMethod, RateType, Sale } from '@/types/database';
+import { CanonicalPaymentMethod, PaymentMethod, RateType, Sale } from '@/types/database';
 import {
   formatCurrency,
   formatDateTime,
   formatRateNumber,
   getLocalCurrencySymbol,
+  getSalePaymentBreakdown,
+  isSameLocalDay,
+  normalizeCanonicalPaymentMethod,
   PAYMENT_METHOD_LABELS,
   RATE_TYPE_SHORT,
   roundMoney,
+  SINGLE_PAYMENT_METHOD_ORDER,
 } from '@/utils/format';
 
 export function SalesHistoryPage() {
   const { store, sales, customers, dataLoading } = useApp();
   const [search, setSearch] = useState('');
+  const [dateScope, setDateScope] = useState<'today' | 'all'>('today');
   const [methodFilter, setMethodFilter] = useState<'all' | PaymentMethod>('all');
   const [rateFilter, setRateFilter] = useState<'all' | RateType>('all');
   const [selectedSale, setSelectedSale] = useState<Sale | null>(null);
@@ -33,7 +46,24 @@ export function SalesHistoryPage() {
   const filteredSales = useMemo(() => {
     const q = search.trim().toLowerCase();
     return sales.filter((s) => {
-      if (methodFilter !== 'all' && s.payment_method !== methodFilter) return false;
+      if (dateScope === 'today' && !isSameLocalDay(s.created_at)) return false;
+      if (methodFilter !== 'all') {
+        const matchesDirect =
+          methodFilter === 'mixed'
+            ? s.payment_method === 'mixed'
+            : s.payment_method !== 'mixed' &&
+              normalizeCanonicalPaymentMethod(s.payment_method) ===
+                normalizeCanonicalPaymentMethod(methodFilter);
+        const matchesSplit =
+          s.payment_method === 'mixed' &&
+          Array.isArray(s.payment_details) &&
+          s.payment_details.some(
+            (leg) =>
+              normalizeCanonicalPaymentMethod(leg.method) ===
+              normalizeCanonicalPaymentMethod(methodFilter)
+          );
+        if (!matchesDirect && !matchesSplit) return false;
+      }
       if (rateFilter !== 'all' && s.applied_rate_type !== rateFilter) return false;
       if (q) {
         const custName = (s.customer_id ? customerMap.get(s.customer_id) : 'cliente general') || '';
@@ -44,14 +74,25 @@ export function SalesHistoryPage() {
       }
       return true;
     });
-  }, [sales, search, methodFilter, rateFilter, customerMap]);
+  }, [sales, dateScope, search, methodFilter, rateFilter, customerMap]);
 
   const totals = useMemo(() => {
-    const revenue = roundMoney(filteredSales.reduce((acc, s) => acc + s.total, 0));
+    const completed = filteredSales.filter((s) => s.status === 'completed');
+    const revenue = roundMoney(completed.reduce((acc, s) => acc + s.total, 0));
     let profit = 0;
     let localRevenue = 0;
     let hasLocalRevenue = false;
-    for (const s of filteredSales) {
+
+    const methodBuckets = new Map<
+      CanonicalPaymentMethod,
+      { method: CanonicalPaymentMethod; count: number; totalUsd: number; totalVes: number }
+    >();
+
+    for (const method of SINGLE_PAYMENT_METHOD_ORDER) {
+      methodBuckets.set(method, { method, count: 0, totalUsd: 0, totalVes: 0 });
+    }
+
+    for (const s of completed) {
       const cost = (s.items || []).reduce((acc, it) => acc + it.unit_cost * it.quantity, 0);
       profit += s.total - cost;
       if (s.local_total !== null && s.local_total !== undefined && s.local_total > 0) {
@@ -61,25 +102,41 @@ export function SalesHistoryPage() {
         localRevenue += roundMoney(s.total * s.applied_exchange_rate);
         hasLocalRevenue = true;
       }
+
+      // Desglose exacto por método (normaliza legados y divide automáticamente pagos mixtos)
+      const breakdown = getSalePaymentBreakdown(s);
+      for (const leg of breakdown) {
+        const canonical = normalizeCanonicalPaymentMethod(leg.method);
+        const bucket = methodBuckets.get(canonical);
+        if (bucket) {
+          bucket.count += 1;
+          bucket.totalUsd = roundMoney(bucket.totalUsd + (leg.amount_usd || 0));
+          bucket.totalVes = roundMoney(bucket.totalVes + (leg.amount_ves || 0));
+        }
+      }
     }
+
+    const closingBreakdown = SINGLE_PAYMENT_METHOD_ORDER.map((m) => methodBuckets.get(m)!);
+
     return {
       revenue,
       profit: roundMoney(profit),
       localRevenue: hasLocalRevenue ? roundMoney(localRevenue) : null,
+      closingBreakdown,
     };
   }, [filteredSales]);
 
   if (dataLoading) return <TableSkeleton rows={6} />;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pb-8">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">
-            Historial de Ventas
+            Historial de Ventas y Cierre de Caja
           </h1>
           <p className="text-sm text-slate-500">
-            Consulta tickets emitidos, reimprime comprobantes o reenvía resúmenes por WhatsApp.
+            Cuadra tu lote de BiopagoBDV, Punto de Venta, Pago Móvil y efectivo en segundos.
           </p>
         </div>
 
@@ -87,7 +144,9 @@ export function SalesHistoryPage() {
           <div className="card px-4 py-2.5 flex items-center gap-2.5">
             <ShoppingBag className="h-4 w-4 text-indigo-600" />
             <div>
-              <p className="text-[10px] font-semibold uppercase text-slate-400">Facturado</p>
+              <p className="text-[10px] font-semibold uppercase text-slate-400">
+                Facturado ({dateScope === 'today' ? 'Hoy' : 'Total'})
+              </p>
               <p className="text-sm font-extrabold text-slate-900">
                 {formatCurrency(totals.revenue, currency)}
               </p>
@@ -107,6 +166,115 @@ export function SalesHistoryPage() {
               </p>
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* Cierre de Caja / Desglose por Método de Pago (incluye BiopagoBDV y partes de Pago Mixto) */}
+      <div className="card p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+          <div className="flex items-center gap-2">
+            <Calculator className="h-4 w-4 text-indigo-600" />
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                Cierre de Caja por Método de Pago
+              </h2>
+              <p className="text-[11px] text-slate-500">
+                Incluye el desglose exacto de pagos mixtos para cuadrar BiopagoBDV, bancos y gaveta.
+              </p>
+            </div>
+          </div>
+
+          <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => setDateScope('today')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
+                dateScope === 'today'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Calendar className="h-3.5 w-3.5" />
+              Cierre de Hoy
+            </button>
+            <button
+              type="button"
+              onClick={() => setDateScope('all')}
+              className={`rounded-lg px-3 py-1.5 transition ${
+                dateScope === 'all'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Todo el Historial
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          {totals.closingBreakdown.map((bucket) => {
+            const isBiopago = bucket.method === 'biopago';
+            const isCashea = bucket.method === 'cashea';
+            const hasActivity = bucket.count > 0;
+            return (
+              <button
+                key={bucket.method}
+                type="button"
+                onClick={() =>
+                  setMethodFilter((prev) => (prev === bucket.method ? 'all' : bucket.method))
+                }
+                className={`rounded-xl border p-3 text-left transition ${
+                  methodFilter === bucket.method
+                    ? 'border-indigo-600 bg-indigo-50/80 ring-2 ring-indigo-500/20'
+                    : isBiopago
+                    ? hasActivity
+                      ? 'border-teal-300 bg-teal-50/50 hover:border-teal-400'
+                      : 'border-teal-200/70 bg-teal-50/20 hover:bg-teal-50/40'
+                    : isCashea
+                    ? hasActivity
+                      ? 'border-amber-300 bg-amber-50/50 hover:border-amber-400'
+                      : 'border-amber-200/70 bg-amber-50/20 hover:bg-amber-50/40'
+                    : hasActivity
+                    ? 'border-slate-200 bg-white hover:border-indigo-200'
+                    : 'border-slate-100 bg-slate-50/60 opacity-75 hover:opacity-100'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span
+                    className={`text-[11px] font-bold truncate ${
+                      isBiopago
+                        ? 'text-teal-800'
+                        : isCashea
+                        ? 'text-amber-800'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    {isBiopago && (
+                      <Fingerprint className="inline h-3.5 w-3.5 mr-1 -mt-0.5 text-teal-600" />
+                    )}
+                    {PAYMENT_METHOD_LABELS[bucket.method]}
+                  </span>
+                  <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-500">
+                    {bucket.count}
+                  </span>
+                </div>
+                <p className="mt-1.5 text-sm font-extrabold text-slate-900">
+                  {formatCurrency(bucket.totalUsd, currency)}
+                </p>
+                {bucket.totalVes > 0 ? (
+                  <p
+                    className={`mt-0.5 text-[11px] font-bold ${
+                      isBiopago ? 'text-teal-700' : 'text-indigo-600'
+                    }`}
+                  >
+                    {formatCurrency(bucket.totalVes, defaultLocalSymbol)}
+                  </p>
+                ) : (
+                  <p className="mt-0.5 text-[10px] text-slate-400">Sin cobros</p>
+                )}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -137,12 +305,18 @@ export function SalesHistoryPage() {
           <select
             value={methodFilter}
             onChange={(e) => setMethodFilter(e.target.value as 'all' | PaymentMethod)}
-            className="input-field py-2 text-xs w-auto min-w-[190px]"
+            className="input-field py-2 text-xs w-auto min-w-[195px]"
           >
             <option value="all">Todos los métodos de pago</option>
-            <option value="cash">Efectivo</option>
-            <option value="transfer">Transferencia / Pago Móvil</option>
-            <option value="card">Punto de Venta / Tarjeta</option>
+            <option value="biopago">BiopagoBDV</option>
+            <option value="cashea">Cashea</option>
+            <option value="zelle">Zelle</option>
+            <option value="pago_movil">Pago Móvil</option>
+            <option value="punto_venta">Punto de Venta / Débito</option>
+            <option value="efectivo_usd">Efectivo USD $</option>
+            <option value="efectivo_bs">Efectivo Bs.</option>
+            <option value="usdt">Binance / USDT</option>
+            <option value="mixed">Pago Mixto</option>
             <option value="credit">Crédito / Fiado</option>
           </select>
         </div>
@@ -152,7 +326,7 @@ export function SalesHistoryPage() {
       <div className="card overflow-hidden">
         {filteredSales.length === 0 ? (
           <div className="p-12 text-center text-sm text-slate-500">
-            No se encontraron ventas registradas.
+            No se encontraron ventas registradas para los filtros seleccionados.
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -180,6 +354,10 @@ export function SalesHistoryPage() {
                     0
                   );
                   const saleProfit = roundMoney(sale.total - itemsCost);
+                  const isMixed =
+                    sale.payment_method === 'mixed' &&
+                    Array.isArray(sale.payment_details) &&
+                    sale.payment_details.length > 0;
 
                   return (
                     <tr key={sale.id} className="hover:bg-slate-50/70 transition">
@@ -195,14 +373,36 @@ export function SalesHistoryPage() {
                       </td>
                       <td className="px-4 py-3.5">
                         <span
-                          className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                            sale.payment_method === 'credit'
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                            sale.payment_method === 'biopago'
+                              ? 'bg-teal-50 text-teal-800 border border-teal-200'
+                              : sale.payment_method === 'mixed'
+                              ? 'bg-purple-50 text-purple-800 border border-purple-200'
+                              : sale.payment_method === 'credit'
                               ? 'bg-amber-50 text-amber-800 border border-amber-200'
                               : 'bg-slate-100 text-slate-700'
                           }`}
                         >
+                          {sale.payment_method === 'biopago' && (
+                            <Fingerprint className="h-3 w-3 text-teal-600" />
+                          )}
                           {PAYMENT_METHOD_LABELS[sale.payment_method]}
                         </span>
+                        {isMixed && (
+                          <div className="mt-1 space-y-0.5 text-[10px] text-slate-500">
+                            {sale.payment_details!.map((leg, idx) => (
+                              <p key={`${leg.method}-${idx}`} className="whitespace-nowrap">
+                                • {PAYMENT_METHOD_LABELS[leg.method]}:{' '}
+                                {leg.input_currency === 'local' && leg.amount_ves
+                                  ? formatCurrency(
+                                      leg.amount_ves,
+                                      sale.local_currency_symbol || defaultLocalSymbol
+                                    )
+                                  : formatCurrency(leg.amount_usd, currency)}
+                              </p>
+                            ))}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3.5 whitespace-nowrap">
                         {sale.applied_exchange_rate && sale.applied_exchange_rate > 0 ? (
@@ -217,7 +417,7 @@ export function SalesHistoryPage() {
                               ? RATE_TYPE_SHORT[sale.applied_rate_type]
                               : 'Tasa'}
                             :{' '}
-                            {sale.local_currency_symbol || getLocalCurrencySymbol(store)}{' '}
+                            {sale.local_currency_symbol || defaultLocalSymbol}{' '}
                             {formatRateNumber(sale.applied_exchange_rate)}
                           </span>
                         ) : (
@@ -235,7 +435,7 @@ export function SalesHistoryPage() {
                           <p className="text-[11px] font-semibold text-slate-500">
                             {formatCurrency(
                               sale.local_total,
-                              sale.local_currency_symbol || getLocalCurrencySymbol(store)
+                              sale.local_currency_symbol || defaultLocalSymbol
                             )}
                           </p>
                         )}

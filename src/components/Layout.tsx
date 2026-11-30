@@ -4,17 +4,20 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   Award,
+  CloudUpload,
   CreditCard,
   LayoutDashboard,
   LogOut,
   Menu,
   Package,
   Receipt,
+  RefreshCw,
   Settings,
   ShieldCheck,
   ShoppingCart,
   Store as StoreIcon,
   Users,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
@@ -39,10 +42,76 @@ const BASE_NAV_ITEMS = [
 ];
 
 export function Layout({ children }: { children: React.ReactNode }) {
-  const { store, user, products, isDemoMode, isSuperAdmin, signOut } = useApp();
+  const {
+    store,
+    user,
+    products,
+    isDemoMode,
+    isSuperAdmin,
+    isOnline,
+    pendingSyncCount,
+    isSyncingQueue,
+    syncPendingOperations,
+    signOut,
+  } = useApp();
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
+
+  const renderConnectionBadge = (compact = false) => {
+    if (pendingSyncCount > 0) {
+      if (isSyncingQueue) {
+        return (
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-bold text-indigo-700 whitespace-nowrap">
+            <RefreshCw className="h-3 w-3 animate-spin shrink-0" />
+            Sincronizando {pendingSyncCount} {pendingSyncCount === 1 ? 'venta' : 'ventas'}...
+          </span>
+        );
+      }
+
+      if (isOnline) {
+        return (
+          <button
+            type="button"
+            onClick={() => void syncPendingOperations({ manual: true })}
+            title="Haz clic para sincronizar ahora con Supabase"
+            className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-800 hover:bg-amber-100 transition whitespace-nowrap"
+          >
+            <CloudUpload className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+            <span>
+              {pendingSyncCount} pendiente{pendingSyncCount === 1 ? '' : 's'} · Sincronizar
+            </span>
+          </button>
+        );
+      }
+
+      return (
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-800 whitespace-nowrap">
+          <WifiOff className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+          Modo Offline · {pendingSyncCount} pendiente{pendingSyncCount === 1 ? '' : 's'}
+        </span>
+      );
+    }
+
+    if (!isOnline) {
+      return (
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-800 whitespace-nowrap">
+          <WifiOff className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+          {compact ? 'Modo Offline' : 'Modo Offline · Ventas guardadas localmente'}
+        </span>
+      );
+    }
+
+    return (
+      <span
+        title="Conectado a internet y sincronizado"
+        className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/80 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 whitespace-nowrap"
+      >
+        <span className="h-2 w-2 rounded-full bg-emerald-500" />
+        En línea
+      </span>
+    );
+  };
 
   const navItems = isSuperAdmin
     ? [
@@ -255,21 +324,22 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
       {/* Main Content Area */}
       <div className="flex flex-1 flex-col min-w-0 overflow-hidden">
-        {/* Desktop Top Header / Navbar with Dual Exchange Rate Bar */}
+        {/* Desktop Top Header / Navbar with Connection Status + Dual Exchange Rate Bar */}
         <header className="hidden lg:flex items-center justify-between gap-4 border-b border-slate-200 bg-white px-6 py-2.5 shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-3 min-w-0">
             <span className="text-xs font-semibold text-slate-500 truncate">
               {navItems.find((item) =>
                 item.end ? location.pathname === item.to : location.pathname.startsWith(item.to)
               )?.label || 'KioskoPOS'}
             </span>
+            {renderConnectionBadge(false)}
           </div>
           <ExchangeRateBar />
         </header>
 
         {/* Mobile Header */}
         <header className="border-b border-slate-200 bg-white lg:hidden shrink-0">
-          <div className="flex items-center justify-between px-4 py-2.5">
+          <div className="flex items-center justify-between gap-2 px-4 py-2.5">
             <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
@@ -294,16 +364,19 @@ export function Layout({ children }: { children: React.ReactNode }) {
               </span>
             </div>
 
-            {!isPosPage && (
-              <button
-                type="button"
-                onClick={() => navigate('/pos')}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
-              >
-                <ShoppingCart className="h-3.5 w-3.5" />
-                Caja POS
-              </button>
-            )}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {renderConnectionBadge(true)}
+              {!isPosPage && (
+                <button
+                  type="button"
+                  onClick={() => navigate('/pos')}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
+                >
+                  <ShoppingCart className="h-3.5 w-3.5" />
+                  Caja
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Mobile Compact Dual Rate Strip */}
