@@ -112,10 +112,10 @@ export function AdminSubscriptionsPage() {
   }
 
   const handleApprove = async (payment: AdminPaymentRecord) => {
-    const daysToAdd = payment.payment_type === 'trial_1bs' ? 15 : 30;
+    const daysToAdd = payment.payment_type === 'trial_1bs' ? 60 : 30;
     const label =
       payment.payment_type === 'trial_1bs'
-        ? `¿Aprobar pago de prueba (+15 días) para "${payment.store_name}"?`
+        ? `¿Aprobar pago de prueba (+60 días / 2 meses) para "${payment.store_name}"?`
         : `¿Aprobar mensualidad (+30 días y estado Plan Activo) para "${payment.store_name}"?`;
 
     if (!window.confirm(label)) return;
@@ -441,7 +441,7 @@ export function AdminSubscriptionsPage() {
                           {busy
                             ? 'Procesando...'
                             : pay.payment_type === 'trial_1bs'
-                            ? 'Aprobar (+15d)'
+                            ? 'Aprobar (+60d)'
                             : 'Aprobar (+30d)'}
                         </button>
                         <button

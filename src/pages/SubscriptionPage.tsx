@@ -165,7 +165,7 @@ export function SubscriptionPage() {
 
       if (result.autoActivatedTrial) {
         toast.success(
-          '¡Prueba gratuita de 15 días activada de inmediato! Tu comprobante quedó en verificación.',
+          '¡2 meses (60 días) de prueba gratuita activados de inmediato! Tu comprobante quedó en verificación.',
           { duration: 6000 }
         );
       } else {
@@ -197,7 +197,7 @@ export function SubscriptionPage() {
             Suscripción y Pagos
           </h1>
           <p className="text-sm text-slate-500">
-            Activa tu prueba de 15 días por Bs. 1,00 o reporta tu renovación mensual vía Pago Móvil.
+            Activa 2 meses (60 días) de prueba gratuita con un pago simbólico de Bs. 1,00 y luego $4.00 USD/mes vía Pago Móvil.
           </p>
         </div>
 
@@ -221,13 +221,15 @@ export function SubscriptionPage() {
               </div>
               <div>
                 <h2 className="text-base font-extrabold text-slate-900">
-                  Activa tu Prueba Gratuita de 15 días con un pago simbólico de Bs. 1,00
+                  2 meses (60 días) de prueba gratuita con un pago simbólico de Bs. 1,00
                 </h2>
                 <p className="mt-1 text-xs text-slate-600 leading-relaxed max-w-2xl">
                   Para validar tu comercio y evitar cuentas duplicadas, realiza un Pago Móvil de{' '}
                   <strong className="text-indigo-700">Bs. 1,00</strong> a nuestra cuenta oficial y
-                  sube el capture abajo. <strong>Tu prueba de 15 días se activa al instante</strong>{' '}
-                  mientras nuestro equipo verifica el comprobante.
+                  sube el capture abajo.{' '}
+                  <strong>Tus 2 meses (60 días) de prueba se activan al instante</strong> mientras
+                  verificamos el comprobante. Luego, la mensualidad es de solo{' '}
+                  <strong className="text-emerald-700">$4.00 USD/mes</strong>.
                 </p>
               </div>
             </div>
@@ -419,7 +421,7 @@ export function SubscriptionPage() {
           </div>
           {paymentType === 'trial_1bs' && isTrialPending && (
             <span className="rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-[11px] font-bold text-emerald-700">
-              ⚡ Activación inmediata de 15 días al enviar
+              ⚡ Activación inmediata de 60 días (2 meses) al enviar
             </span>
           )}
         </div>
@@ -437,14 +439,14 @@ export function SubscriptionPage() {
           >
             <div className="flex items-center justify-between">
               <span className="text-xs font-extrabold text-indigo-900">
-                Activación Prueba (15 días)
+                Activación Prueba (2 meses / 60 días)
               </span>
               <span className="rounded-md bg-indigo-100 px-2 py-0.5 text-xs font-extrabold text-indigo-700">
                 Bs. 1,00
               </span>
             </div>
             <p className="mt-1 text-[11px] text-slate-500">
-              Pago simbólico único para validar tu comercio y activar 15 días de prueba.
+              2 meses (60 días) de prueba gratuita con un pago simbólico de Bs. 1,00. Luego $4.00 USD/mes.
             </p>
           </button>
 
@@ -642,7 +644,7 @@ export function SubscriptionPage() {
             {submitting
               ? 'Enviando comprobante...'
               : paymentType === 'trial_1bs' && isTrialPending
-              ? 'Enviar Comprobante y Activar 15 Días'
+              ? 'Enviar Comprobante y Activar 60 Días (2 Meses)'
               : 'Enviar Reporte de Pago'}
           </button>
         </div>

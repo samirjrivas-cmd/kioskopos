@@ -281,7 +281,7 @@ begin
   if new_status = 'approved' then
     v_days := coalesce(
       nullif(days_to_add, 0),
-      case when v_payment.payment_type = 'trial_1bs' then 15 else 30 end
+      case when v_payment.payment_type = 'trial_1bs' then 60 else 30 end
     );
 
     if v_payment.payment_type = 'trial_1bs' then

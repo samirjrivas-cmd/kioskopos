@@ -1151,7 +1151,7 @@ export async function submitSubscriptionPaymentRecord(
   const nowIso = now.toISOString();
   const shouldAutoActivateTrial =
     input.paymentType === 'trial_1bs' && input.store.subscription_status === 'trial_pending';
-  const trialExpiresIso = new Date(now.getTime() + 15 * 24 * 60 * 60 * 1000).toISOString();
+  const trialExpiresIso = new Date(now.getTime() + 60 * 24 * 60 * 60 * 1000).toISOString();
 
   if (demoMode || !supabase) {
     const db = readLocalDb();
@@ -1350,7 +1350,7 @@ export async function reviewSubscriptionPaymentAdmin(
     if (sIdx !== -1) {
       const store = normalizeStore(db.stores[sIdx] as unknown as Record<string, unknown>);
       if (params.newStatus === 'approved') {
-        const days = params.daysToAdd || (payment.payment_type === 'trial_1bs' ? 15 : 30);
+        const days = params.daysToAdd || (payment.payment_type === 'trial_1bs' ? 60 : 30);
         const currentExpMs = store.subscription_expires_at
           ? new Date(store.subscription_expires_at).getTime()
           : 0;
