@@ -7,6 +7,41 @@ import {
 } from '@/types/database';
 
 export const DEFAULT_MONTHLY_PRICE_USD = 4;
+export const REFERRAL_CODE_STORAGE_KEY = 'kioskopos_ref_code';
+export const POST_AUTH_REDIRECT_KEY = 'kioskopos_post_auth_redirect';
+
+export const VENEZUELA_BANKS = [
+  { code: '0102', name: 'Banco de Venezuela' },
+  { code: '0105', name: 'Banco Mercantil' },
+  { code: '0108', name: 'BBVA Provincial' },
+  { code: '0134', name: 'Banesco' },
+  { code: '0172', name: 'Bancamiga' },
+  { code: '0191', name: 'BNC (Banco Nacional de Crédito)' },
+  { code: '0114', name: 'Bancaribe' },
+  { code: '0115', name: 'Banco Exterior' },
+  { code: '0128', name: 'Banco Caroní' },
+  { code: '0138', name: 'Banco Plaza' },
+  { code: '0151', name: 'BFC Banco Fondo Común' },
+  { code: '0163', name: 'Banco del Tesoro' },
+  { code: '0168', name: 'Bancrecer' },
+  { code: '0169', name: 'R4 / Mi Banco' },
+  { code: '0174', name: 'Banplus' },
+  { code: '0175', name: 'Banco Bicentenario' },
+  { code: '0177', name: 'BANFANB' },
+] as const;
+
+export function getBankLabel(code: string | null | undefined): string {
+  const clean = (code || '').trim();
+  const found = VENEZUELA_BANKS.find((b) => b.code === clean);
+  return found ? `${found.name} (${found.code})` : clean || '0102';
+}
+
+export function normalizeReferralCode(raw: string): string {
+  return raw
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 20);
+}
 
 export const OFFICIAL_PAGO_MOVIL = {
   bankName: 'Banco de Venezuela',

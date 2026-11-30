@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
+  Award,
   BarChart3,
   CheckCircle2,
   Eye,
@@ -10,15 +12,34 @@ import {
   ScanBarcode,
   Sparkles,
   Store,
+  Tag,
   Users,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useApp } from '@/context/AppContext';
 import { isSupabaseConfigured } from '@/lib/supabase';
+import {
+  normalizeReferralCode,
+  POST_AUTH_REDIRECT_KEY,
+  REFERRAL_CODE_STORAGE_KEY,
+} from '@/utils/subscription';
 
 export function AuthPage() {
   const { signIn, signUp, enterDemoMode } = useApp();
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [mode, setMode] = useState<'login' | 'register'>(() =>
+    searchParams.get('ref') ? 'register' : 'login'
+  );
+  const [referralCode, setReferralCode] = useState<string>(() => {
+    const fromUrl = searchParams.get('ref');
+    if (fromUrl) {
+      return normalizeReferralCode(fromUrl);
+    }
+    return normalizeReferralCode(localStorage.getItem(REFERRAL_CODE_STORAGE_KEY) || '');
+  });
+  const [sellerPortalMode, setSellerPortalMode] = useState<boolean>(
+    () => searchParams.get('portal') === 'vendedores'
+  );
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -27,6 +48,30 @@ export function AuthPage() {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    const urlRef = searchParams.get('ref');
+    if (urlRef) {
+      const normalized = normalizeReferralCode(urlRef);
+      if (normalized) {
+        localStorage.setItem(REFERRAL_CODE_STORAGE_KEY, normalized);
+        setReferralCode(normalized);
+        setMode('register');
+      }
+    }
+
+    if (searchParams.get('portal') === 'vendedores') {
+      sessionStorage.setItem(POST_AUTH_REDIRECT_KEY, '/vendedores');
+      setSellerPortalMode(true);
+    }
+  }, [searchParams]);
+
+  const handleEnterSellerPortalAuth = () => {
+    sessionStorage.setItem(POST_AUTH_REDIRECT_KEY, '/vendedores');
+    setSellerPortalMode(true);
+    setSearchParams({ portal: 'vendedores' }, { replace: true });
+    toast.info('Inicia sesión o crea tu cuenta para acceder al Portal de Vendedores.');
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -110,12 +155,47 @@ export function AuthPage() {
 
         {/* Center form */}
         <div className="mx-auto w-full max-w-md py-10">
+          {sellerPortalMode && (
+            <div className="mb-4 flex items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50/80 px-3.5 py-2.5 text-xs text-indigo-800">
+              <span className="inline-flex items-center gap-2 font-bold">
+                <Award className="h-4 w-4 text-indigo-600 shrink-0" />
+                Acceso al Portal de Vendedores (25% de comisión)
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  sessionStorage.removeItem(POST_AUTH_REDIRECT_KEY);
+                  setSellerPortalMode(false);
+                  setSearchParams({}, { replace: true });
+                }}
+                className="text-[11px] font-semibold underline hover:text-indigo-950"
+              >
+                Salir
+              </button>
+            </div>
+          )}
+
+          {referralCode && !sellerPortalMode && (
+            <div className="mb-4 inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-800">
+              <Tag className="h-3.5 w-3.5 text-emerald-600" />
+              Invitado con código: <span className="font-mono">{referralCode}</span>
+            </div>
+          )}
+
           <div className="mb-7">
             <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
-              {mode === 'login' ? 'Inicia sesión en tu caja' : 'Crea tu cuenta comercial'}
+              {sellerPortalMode
+                ? mode === 'login'
+                  ? 'Portal de Vendedores'
+                  : 'Crea tu cuenta de Vendedor'
+                : mode === 'login'
+                ? 'Inicia sesión en tu caja'
+                : 'Crea tu cuenta comercial'}
             </h2>
             <p className="mt-2 text-sm text-slate-500">
-              {mode === 'login'
+              {sellerPortalMode
+                ? 'Obtén tu código de referido y cobra comisiones recurrentes por cada comercio activo.'
+                : mode === 'login'
                 ? 'Accede a tu inventario, ventas en tiempo real y control de fiados.'
                 : 'Configura tu bodega, abasto o licorería en menos de 2 minutos.'}
             </p>
@@ -255,18 +335,32 @@ export function AuthPage() {
             </button>
           </form>
 
-          {/* Demo mode / Environment status */}
-          <div className="mt-6 pt-6 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={handleInstantDemo}
-              disabled={submitting}
-              className="w-full flex items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50/70 px-4 py-2.5 text-sm font-semibold text-indigo-700 hover:bg-indigo-100/80 transition"
-            >
-              <Sparkles className="h-4 w-4" />
-              Probar ahora en Modo Demostración Instantáneo
-            </button>
-            <p className="mt-2.5 text-center text-[11px] text-slate-400">
+          {/* Demo mode & Seller Portal link */}
+          <div className="mt-6 pt-6 border-t border-slate-100 space-y-3">
+            {!sellerPortalMode && (
+              <button
+                type="button"
+                onClick={handleInstantDemo}
+                disabled={submitting}
+                className="w-full flex items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50/70 px-4 py-2.5 text-sm font-semibold text-indigo-700 hover:bg-indigo-100/80 transition"
+              >
+                <Sparkles className="h-4 w-4" />
+                Probar ahora en Modo Demostración Instantáneo
+              </button>
+            )}
+
+            {!sellerPortalMode && (
+              <button
+                type="button"
+                onClick={handleEnterSellerPortalAuth}
+                className="w-full flex items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 px-4 py-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100/70 transition"
+              >
+                <Award className="h-4 w-4 text-emerald-600" />
+                ¿Quieres vender KioskoPOS? Entra al Portal de Vendedores
+              </button>
+            )}
+
+            <p className="text-center text-[11px] text-slate-400">
               {isSupabaseConfigured
                 ? 'Conectado a Supabase PostgreSQL con aislamiento Multi-Tenant (RLS).'
                 : 'Sin variables VITE_SUPABASE_URL detectadas: los registros se guardan localmente en tu navegador.'}

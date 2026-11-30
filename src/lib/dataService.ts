@@ -1,6 +1,7 @@
 import { supabase } from '@/lib/supabase';
 import {
   AdminPaymentRecord,
+  AdminSellerReportItem,
   AdminStoreSummary,
   AppUser,
   Category,
@@ -11,8 +12,12 @@ import {
   PaymentMethod,
   Product,
   RateType,
+  ReferralValidationResult,
   Sale,
   SaleItem,
+  Seller,
+  SellerCommission,
+  SellerReferredStore,
   Store,
   SubscriptionPayment,
   SubscriptionPaymentMethod,
@@ -45,6 +50,8 @@ interface LocalDb {
   customer_payments: CustomerPayment[];
   sales: Sale[];
   subscription_payments: SubscriptionPayment[];
+  sellers: Seller[];
+  seller_commissions: SellerCommission[];
 }
 
 function createId(): string {
@@ -73,6 +80,8 @@ function readLocalDb(): LocalDb {
         customer_payments: parsed.customer_payments || [],
         sales: parsed.sales || [],
         subscription_payments: parsed.subscription_payments || [],
+        sellers: parsed.sellers || [],
+        seller_commissions: parsed.seller_commissions || [],
       };
     }
   } catch {
@@ -88,6 +97,8 @@ function readLocalDb(): LocalDb {
     customer_payments: [],
     sales: [],
     subscription_payments: [],
+    sellers: [],
+    seller_commissions: [],
   };
 }
 
@@ -1367,6 +1378,36 @@ export async function reviewSubscriptionPaymentAdmin(
               : store.trial_starts_at,
           subscription_expires_at: nextExp,
         };
+
+        // Generar comisión automática en modo Demo si el comercio tiene vendedor
+        if (
+          store.seller_id &&
+          (payment.payment_type === 'monthly_renewal' || payment.amount_usd > 0)
+        ) {
+          const seller = db.sellers.find((sl) => sl.id === store.seller_id);
+          const alreadyExists = db.seller_commissions.some((cm) => cm.payment_id === payment.id);
+          if (seller && !alreadyExists) {
+            const grossUsd =
+              payment.amount_usd > 0 ? payment.amount_usd : store.monthly_price_usd || 4;
+            const commissionUsd = roundMoney((grossUsd * seller.commission_rate) / 100);
+            if (commissionUsd > 0) {
+              db.seller_commissions.unshift({
+                id: createId(),
+                seller_id: seller.id,
+                store_id: store.id,
+                store_name: store.name,
+                payment_id: payment.id,
+                gross_amount_usd: roundMoney(grossUsd),
+                commission_rate: seller.commission_rate,
+                commission_amount_usd: commissionUsd,
+                status: 'pending',
+                payout_reference: null,
+                created_at: nowIso,
+                paid_at: null,
+              });
+            }
+          }
+        }
       } else if (params.suspendStore) {
         db.stores[sIdx] = { ...store, subscription_status: 'suspended' };
       } else if (
@@ -1397,8 +1438,382 @@ export async function reviewSubscriptionPaymentAdmin(
 }
 
 // ============================================================================
+// SELLERS, REFERRAL CODES & COMMISSIONS
+// ============================================================================
+
+export interface RegisterSellerInput {
+  full_name: string;
+  phone: string;
+  cedula_rif: string;
+  bank_code: string;
+  referral_code: string;
+}
+
+export async function validateReferralCode(
+  codeInput: string,
+  demoMode: boolean
+): Promise<ReferralValidationResult> {
+  const clean = codeInput.trim().toUpperCase().replace(/\s+/g, '');
+  if (clean.length < 3) {
+    return { valid: false, seller_id: null, seller_name: null, referral_code: null };
+  }
+
+  if (demoMode || !supabase) {
+    const db = readLocalDb();
+    const found = db.sellers.find(
+      (s) => s.referral_code.toUpperCase() === clean && s.is_active
+    );
+    if (!found) {
+      return { valid: false, seller_id: null, seller_name: null, referral_code: null };
+    }
+    return {
+      valid: true,
+      seller_id: found.id,
+      seller_name: found.full_name,
+      referral_code: found.referral_code,
+    };
+  }
+
+  const { data, error } = await supabase.rpc('validate_referral_code', {
+    code_input: clean,
+  });
+
+  if (error || !data) {
+    return { valid: false, seller_id: null, seller_name: null, referral_code: null };
+  }
+
+  const raw = data as Record<string, unknown>;
+  return {
+    valid: Boolean(raw.valid),
+    seller_id: raw.seller_id ? String(raw.seller_id) : null,
+    seller_name: raw.seller_name ? String(raw.seller_name) : null,
+    referral_code: raw.referral_code ? String(raw.referral_code) : null,
+  };
+}
+
+export async function fetchMySellerDashboard(
+  userId: string,
+  demoMode: boolean
+): Promise<{
+  seller: Seller | null;
+  referredStores: SellerReferredStore[];
+  commissions: SellerCommission[];
+}> {
+  if (demoMode || !supabase) {
+    const db = readLocalDb();
+    const seller = db.sellers.find((s) => s.user_id === userId) || null;
+    if (!seller) {
+      return { seller: null, referredStores: [], commissions: [] };
+    }
+
+    const referredStores: SellerReferredStore[] = db.stores
+      .map((s) => normalizeStore(s as unknown as Record<string, unknown>))
+      .filter((s) => s.seller_id === seller.id)
+      .map((s) => ({
+        id: s.id,
+        name: s.name,
+        subscription_status: s.subscription_status,
+        subscription_plan: s.subscription_plan,
+        subscription_expires_at: s.subscription_expires_at,
+        created_at: s.created_at,
+      }))
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+
+    const commissions: SellerCommission[] = db.seller_commissions
+      .filter((c) => c.seller_id === seller.id)
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+
+    return { seller, referredStores, commissions };
+  }
+
+  const { data, error } = await supabase.rpc('get_my_seller_dashboard');
+  if (error) throw new Error(error.message);
+
+  const payload = (data || {}) as {
+    seller?: Record<string, unknown> | null;
+    referred_stores?: Array<Record<string, unknown>>;
+    commissions?: Array<Record<string, unknown>>;
+  };
+
+  return {
+    seller: payload.seller ? normalizeSeller(payload.seller) : null,
+    referredStores: (payload.referred_stores || []).map((raw) => ({
+      id: String(raw.id),
+      name: String(raw.name || ''),
+      subscription_status: parseSubscriptionStatus(raw.subscription_status),
+      subscription_plan: parseSubscriptionPlan(raw.subscription_plan),
+      subscription_expires_at: raw.subscription_expires_at
+        ? String(raw.subscription_expires_at)
+        : null,
+      created_at: String(raw.created_at || new Date().toISOString()),
+    })),
+    commissions: (payload.commissions || []).map(normalizeSellerCommission),
+  };
+}
+
+export async function registerSellerProfile(
+  userId: string,
+  input: RegisterSellerInput,
+  demoMode: boolean
+): Promise<Seller> {
+  const cleanCode = input.referral_code.trim().toUpperCase().replace(/\s+/g, '');
+  if (cleanCode.length < 3) {
+    throw new Error('El código de referido debe tener al menos 3 caracteres.');
+  }
+
+  if (demoMode || !supabase) {
+    const db = readLocalDb();
+    if (db.sellers.some((s) => s.user_id === userId)) {
+      throw new Error('Ya tienes un perfil de vendedor registrado.');
+    }
+    if (db.sellers.some((s) => s.referral_code.toUpperCase() === cleanCode)) {
+      throw new Error(`El código "${cleanCode}" ya está en uso. Elige otro.`);
+    }
+    const seller: Seller = {
+      id: createId(),
+      user_id: userId,
+      full_name: input.full_name.trim(),
+      phone: input.phone.trim(),
+      cedula_rif: input.cedula_rif.trim(),
+      bank_code: input.bank_code.trim() || '0102',
+      referral_code: cleanCode,
+      commission_rate: 25,
+      is_active: true,
+      created_at: new Date().toISOString(),
+    };
+    db.sellers.push(seller);
+    writeLocalDb(db);
+    return seller;
+  }
+
+  const { data, error } = await supabase
+    .from('sellers')
+    .insert({
+      user_id: userId,
+      full_name: input.full_name.trim(),
+      phone: input.phone.trim(),
+      cedula_rif: input.cedula_rif.trim(),
+      bank_code: input.bank_code.trim() || '0102',
+      referral_code: cleanCode,
+    })
+    .select('*')
+    .single();
+
+  if (error) {
+    if (error.message.toLowerCase().includes('unique') || error.code === '23505') {
+      throw new Error(`El código "${cleanCode}" ya está registrado. Intenta con otro código.`);
+    }
+    throw new Error(error.message);
+  }
+
+  return normalizeSeller(data);
+}
+
+export async function updateSellerProfile(
+  sellerId: string,
+  input: Pick<RegisterSellerInput, 'full_name' | 'phone' | 'cedula_rif' | 'bank_code'>,
+  demoMode: boolean
+): Promise<Seller> {
+  if (demoMode || !supabase) {
+    const db = readLocalDb();
+    const idx = db.sellers.findIndex((s) => s.id === sellerId);
+    if (idx === -1) throw new Error('Perfil de vendedor no encontrado.');
+    db.sellers[idx] = {
+      ...db.sellers[idx],
+      full_name: input.full_name.trim(),
+      phone: input.phone.trim(),
+      cedula_rif: input.cedula_rif.trim(),
+      bank_code: input.bank_code.trim() || '0102',
+    };
+    writeLocalDb(db);
+    return db.sellers[idx];
+  }
+
+  const { data, error } = await supabase
+    .from('sellers')
+    .update({
+      full_name: input.full_name.trim(),
+      phone: input.phone.trim(),
+      cedula_rif: input.cedula_rif.trim(),
+      bank_code: input.bank_code.trim() || '0102',
+    })
+    .eq('id', sellerId)
+    .select('*')
+    .single();
+
+  if (error) throw new Error(error.message);
+  return normalizeSeller(data);
+}
+
+export async function fetchAdminSellersReport(
+  demoMode: boolean
+): Promise<AdminSellerReportItem[]> {
+  if (demoMode || !supabase) {
+    const db = readLocalDb();
+    const userMap = new Map(db.users.map((u) => [u.id, u.email]));
+    const normalizedStores = db.stores.map((s) =>
+      normalizeStore(s as unknown as Record<string, unknown>)
+    );
+    const nowMs = Date.now();
+
+    return db.sellers
+      .map((s) => {
+        const refStores = normalizedStores.filter((st) => st.seller_id === s.id);
+        const activeStores = refStores.filter(
+          (st) =>
+            st.subscription_status === 'active' &&
+            (!st.subscription_expires_at ||
+              new Date(st.subscription_expires_at).getTime() >= nowMs)
+        );
+        const comms = db.seller_commissions.filter((c) => c.seller_id === s.id);
+        const pendingComms = comms.filter((c) => c.status === 'pending');
+        const paidComms = comms.filter((c) => c.status === 'paid');
+
+        return {
+          ...s,
+          email: userMap.get(s.user_id) || 'demo@kioskopos.app',
+          referred_stores_count: refStores.length,
+          active_stores_count: activeStores.length,
+          total_gross_usd: roundMoney(comms.reduce((acc, c) => acc + c.gross_amount_usd, 0)),
+          pending_commission_usd: roundMoney(
+            pendingComms.reduce((acc, c) => acc + c.commission_amount_usd, 0)
+          ),
+          paid_commission_usd: roundMoney(
+            paidComms.reduce((acc, c) => acc + c.commission_amount_usd, 0)
+          ),
+          pending_commissions_count: pendingComms.length,
+        };
+      })
+      .sort((a, b) => b.pending_commission_usd - a.pending_commission_usd);
+  }
+
+  const { data, error } = await supabase.rpc('admin_get_sellers_report');
+  if (error) throw new Error(error.message);
+
+  const payload = (data || {}) as { sellers?: Array<Record<string, unknown>> };
+  return (payload.sellers || []).map((raw) => ({
+    id: String(raw.id),
+    user_id: String(raw.user_id),
+    email: String(raw.email || ''),
+    full_name: String(raw.full_name || ''),
+    phone: String(raw.phone || ''),
+    cedula_rif: String(raw.cedula_rif || ''),
+    bank_code: String(raw.bank_code || '0102'),
+    referral_code: String(raw.referral_code || ''),
+    commission_rate: Number(raw.commission_rate ?? 25),
+    is_active: Boolean(raw.is_active ?? true),
+    created_at: String(raw.created_at || new Date().toISOString()),
+    referred_stores_count: Number(raw.referred_stores_count || 0),
+    active_stores_count: Number(raw.active_stores_count || 0),
+    total_gross_usd: Number(raw.total_gross_usd || 0),
+    pending_commission_usd: Number(raw.pending_commission_usd || 0),
+    paid_commission_usd: Number(raw.paid_commission_usd || 0),
+    pending_commissions_count: Number(raw.pending_commissions_count || 0),
+  }));
+}
+
+export async function markSellerCommissionsPaidAdmin(
+  sellerId: string,
+  payoutRef: string,
+  demoMode: boolean
+): Promise<{ updatedCount: number; totalPaidUsd: number }> {
+  const cleanRef = payoutRef.trim();
+  if (cleanRef.length < 3) {
+    throw new Error('Ingresa una referencia de pago válida.');
+  }
+
+  if (demoMode || !supabase) {
+    const db = readLocalDb();
+    const nowIso = new Date().toISOString();
+    let updatedCount = 0;
+    let totalPaidUsd = 0;
+    db.seller_commissions = db.seller_commissions.map((c) => {
+      if (c.seller_id === sellerId && c.status === 'pending') {
+        updatedCount++;
+        totalPaidUsd += c.commission_amount_usd;
+        return { ...c, status: 'paid', payout_reference: cleanRef, paid_at: nowIso };
+      }
+      return c;
+    });
+    writeLocalDb(db);
+    return { updatedCount, totalPaidUsd: roundMoney(totalPaidUsd) };
+  }
+
+  const { data, error } = await supabase.rpc('admin_mark_commissions_paid', {
+    seller_id: sellerId,
+    payout_ref: cleanRef,
+  });
+  if (error) throw new Error(error.message);
+
+  const raw = (data || {}) as Record<string, unknown>;
+  return {
+    updatedCount: Number(raw.updated_count || 0),
+    totalPaidUsd: Number(raw.total_paid_usd || 0),
+  };
+}
+
+export async function updateSellerAdmin(
+  sellerId: string,
+  newRate: number,
+  active: boolean,
+  demoMode: boolean
+): Promise<void> {
+  if (demoMode || !supabase) {
+    const db = readLocalDb();
+    const idx = db.sellers.findIndex((s) => s.id === sellerId);
+    if (idx === -1) throw new Error('Vendedor no encontrado.');
+    db.sellers[idx] = {
+      ...db.sellers[idx],
+      commission_rate: roundMoney(newRate),
+      is_active: active,
+    };
+    writeLocalDb(db);
+    return;
+  }
+
+  const { error } = await supabase.rpc('admin_update_seller', {
+    seller_id: sellerId,
+    new_rate: roundMoney(newRate),
+    active,
+  });
+  if (error) throw new Error(error.message);
+}
+
+// ============================================================================
 // NORMALIZERS (PostgreSQL numeric returns strings in JS sometimes)
 // ============================================================================
+
+function normalizeSeller(raw: Record<string, unknown>): Seller {
+  return {
+    id: String(raw.id),
+    user_id: String(raw.user_id),
+    full_name: String(raw.full_name || ''),
+    phone: String(raw.phone || ''),
+    cedula_rif: String(raw.cedula_rif || ''),
+    bank_code: String(raw.bank_code || '0102'),
+    referral_code: String(raw.referral_code || ''),
+    commission_rate: Number(raw.commission_rate ?? 25),
+    is_active: Boolean(raw.is_active ?? true),
+    created_at: String(raw.created_at || new Date().toISOString()),
+  };
+}
+
+function normalizeSellerCommission(raw: Record<string, unknown>): SellerCommission {
+  return {
+    id: String(raw.id),
+    seller_id: String(raw.seller_id),
+    store_id: String(raw.store_id),
+    store_name: String(raw.store_name || 'Comercio'),
+    payment_id: String(raw.payment_id),
+    gross_amount_usd: Number(raw.gross_amount_usd || 0),
+    commission_rate: Number(raw.commission_rate || 0),
+    commission_amount_usd: Number(raw.commission_amount_usd || 0),
+    status: raw.status === 'paid' ? 'paid' : 'pending',
+    payout_reference: raw.payout_reference ? String(raw.payout_reference) : null,
+    created_at: String(raw.created_at || new Date().toISOString()),
+    paid_at: raw.paid_at ? String(raw.paid_at) : null,
+  };
+}
 
 function parseSubscriptionStatus(val: unknown): SubscriptionStatus {
   if (
@@ -1488,6 +1903,8 @@ function normalizeStore(raw: Record<string, unknown>): Store {
       : null,
     monthly_price_usd:
       Number.isFinite(rawMonthlyPrice) && rawMonthlyPrice > 0 ? rawMonthlyPrice : 4,
+    seller_id: raw.seller_id ? String(raw.seller_id) : null,
+    referral_code_used: raw.referral_code_used ? String(raw.referral_code_used) : null,
     receipt_footer: String(raw.receipt_footer || '¡Gracias por su compra!'),
     created_at: String(raw.created_at || new Date().toISOString()),
   };

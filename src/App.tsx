@@ -13,6 +13,8 @@ import { CustomersPage } from '@/pages/CustomersPage';
 import { SettingsPage } from '@/pages/SettingsPage';
 import { SubscriptionPage } from '@/pages/SubscriptionPage';
 import { AdminSubscriptionsPage } from '@/pages/AdminSubscriptionsPage';
+import { SellerPortalPage } from '@/pages/SellerPortalPage';
+import { POST_AUTH_REDIRECT_KEY } from '@/utils/subscription';
 
 function AppRoutes() {
   const { user, store, authLoading, dataLoading } = useApp();
@@ -33,17 +35,26 @@ function AppRoutes() {
     return (
       <Routes>
         <Route path="/auth" element={<AuthPage />} />
+        <Route path="/vendedores" element={<Navigate to="/auth?portal=vendedores" replace />} />
         <Route path="*" element={<Navigate to="/auth" replace />} />
       </Routes>
     );
   }
 
-  // Signed in, but store not created yet -> Onboarding wizard
+  const wantsSellerPortal = sessionStorage.getItem(POST_AUTH_REDIRECT_KEY) === '/vendedores';
+
+  // Signed in, without a store -> Onboarding wizard OR standalone Seller Portal
   if (!store) {
     return (
       <Routes>
+        <Route path="/vendedores" element={<SellerPortalPage standalone />} />
         <Route path="/onboarding" element={<OnboardingPage />} />
-        <Route path="*" element={<Navigate to="/onboarding" replace />} />
+        <Route
+          path="*"
+          element={
+            <Navigate to={wantsSellerPortal ? '/vendedores' : '/onboarding'} replace />
+          }
+        />
       </Routes>
     );
   }
@@ -52,6 +63,10 @@ function AppRoutes() {
   return (
     <Layout>
       <Routes>
+        <Route
+          path="/auth"
+          element={<Navigate to={wantsSellerPortal ? '/vendedores' : '/'} replace />}
+        />
         <Route path="/" element={<DashboardPage />} />
         <Route path="/pos" element={<PosPage />} />
         <Route path="/catalogo" element={<CatalogPage />} />
@@ -60,6 +75,7 @@ function AppRoutes() {
         <Route path="/ventas" element={<SalesHistoryPage />} />
         <Route path="/clientes" element={<CustomersPage />} />
         <Route path="/suscripcion" element={<SubscriptionPage />} />
+        <Route path="/vendedores" element={<SellerPortalPage />} />
         <Route path="/admin/suscripciones" element={<AdminSubscriptionsPage />} />
         <Route path="/configuracion" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />

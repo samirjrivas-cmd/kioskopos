@@ -3,6 +3,7 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowLeftRight,
+  Award,
   CreditCard,
   LayoutDashboard,
   LogOut,
@@ -33,6 +34,7 @@ const BASE_NAV_ITEMS = [
   { to: '/ventas', label: 'Historial de Ventas', icon: Receipt },
   { to: '/clientes', label: 'Clientes y Fiados', icon: Users },
   { to: '/suscripcion', label: 'Suscripción', icon: CreditCard },
+  { to: '/vendedores', label: 'Portal Vendedor', icon: Award },
   { to: '/configuracion', label: 'Configuración', icon: Settings },
 ];
 

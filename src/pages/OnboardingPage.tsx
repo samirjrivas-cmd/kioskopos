@@ -1,22 +1,30 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowRight,
+  Award,
   Building2,
   Check,
+  CheckCircle2,
   Coins,
   Image as ImageIcon,
+  Loader2,
   LogOut,
   Sparkles,
   Store as StoreIcon,
+  Tag,
   Upload,
+  XCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useApp } from '@/context/AppContext';
+import { validateReferralCode } from '@/lib/dataService';
 import { uploadImageAsset } from '@/lib/supabase';
 import { fetchLiveExchangeRates } from '@/services/exchangeRateService';
-import { RateType } from '@/types/database';
+import { RateType, ReferralValidationResult } from '@/types/database';
 import { formatCurrency } from '@/utils/format';
+import { normalizeReferralCode, REFERRAL_CODE_STORAGE_KEY } from '@/utils/subscription';
 
 const CURRENCY_PRESETS = [
   { symbol: '$', label: 'Dólar ($)' },
@@ -29,6 +37,7 @@ const CURRENCY_PRESETS = [
 
 export function OnboardingPage() {
   const { user, createStore, signOut, isDemoMode } = useApp();
+  const navigate = useNavigate();
   const [step, setStep] = useState<1 | 2>(1);
   const [logoShape, setLogoShape] = useState<'rounded' | 'circle'>('rounded');
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
@@ -38,6 +47,11 @@ export function OnboardingPage() {
   const [taxId, setTaxId] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
+  const [referralCodeInput, setReferralCodeInput] = useState<string>(() =>
+    normalizeReferralCode(localStorage.getItem(REFERRAL_CODE_STORAGE_KEY) || '')
+  );
+  const [validatingRef, setValidatingRef] = useState(false);
+  const [refValidation, setRefValidation] = useState<ReferralValidationResult | null>(null);
 
   const [currencySymbol, setCurrencySymbol] = useState('$');
   const [enableDualCurrency, setEnableDualCurrency] = useState(true);
@@ -93,6 +107,39 @@ export function OnboardingPage() {
     }
   };
 
+  // Validación en tiempo real del código de referido / vendedor
+  useEffect(() => {
+    const clean = normalizeReferralCode(referralCodeInput);
+    if (!clean) {
+      setRefValidation(null);
+      setValidatingRef(false);
+      return;
+    }
+    if (clean.length < 3) {
+      setRefValidation({ valid: false, seller_id: null, seller_name: null, referral_code: null });
+      setValidatingRef(false);
+      return;
+    }
+
+    let cancelled = false;
+    setValidatingRef(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await validateReferralCode(clean, isDemoMode);
+        if (!cancelled) {
+          setRefValidation(res);
+        }
+      } finally {
+        if (!cancelled) setValidatingRef(false);
+      }
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [referralCodeInput, isDemoMode]);
+
   const handleFinish = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) {
@@ -123,6 +170,12 @@ export function OnboardingPage() {
 
     setSubmitting(true);
     try {
+      let resolvedRef = refValidation;
+      const cleanRef = normalizeReferralCode(referralCodeInput);
+      if (cleanRef.length >= 3 && (!resolvedRef || resolvedRef.referral_code !== cleanRef)) {
+        resolvedRef = await validateReferralCode(cleanRef, isDemoMode);
+      }
+
       await createStore(
         {
           name: name.trim(),
@@ -142,10 +195,13 @@ export function OnboardingPage() {
           trial_starts_at: null,
           subscription_expires_at: null,
           monthly_price_usd: 4,
+          seller_id: resolvedRef?.valid ? resolvedRef.seller_id : null,
+          referral_code_used: resolvedRef?.valid ? resolvedRef.referral_code : null,
           receipt_footer: receiptFooter.trim() || '¡Gracias por su compra!',
         },
         loadDemoCatalog
       );
+      localStorage.removeItem(REFERRAL_CODE_STORAGE_KEY);
       toast.success(
         loadDemoCatalog
           ? '¡Comercio configurado con catálogo de ejemplo listo para probar!'
@@ -164,7 +220,7 @@ export function OnboardingPage() {
     <div className="min-h-screen bg-[#F8FAFC] flex flex-col">
       {/* Header */}
       <header className="border-b border-slate-200 bg-white px-6 py-4">
-        <div className="mx-auto flex max-w-3xl items-center justify-between">
+        <div className="mx-auto flex max-w-3xl items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white">
               <StoreIcon className="h-5 w-5" />
@@ -177,14 +233,24 @@ export function OnboardingPage() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => signOut()}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-rose-600"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            Salir
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => navigate('/vendedores')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100 transition"
+            >
+              <Award className="h-3.5 w-3.5" />
+              Portal Vendedor
+            </button>
+            <button
+              type="button"
+              onClick={() => signOut()}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-rose-600"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Salir
+            </button>
+          </div>
         </div>
       </header>
 
@@ -372,6 +438,48 @@ export function OnboardingPage() {
                       placeholder="Ej. Av. Bolívar c/c Calle 5, Local #2"
                       className="input-field"
                     />
+                  </div>
+
+                  {/* Optional Seller / Advisor Referral Code */}
+                  <div className="sm:col-span-2 rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2">
+                    <label className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                      <Tag className="h-3.5 w-3.5 text-indigo-600" />
+                      Código de Asesor / Vendedor (Opcional)
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="text"
+                        maxLength={20}
+                        value={referralCodeInput}
+                        onChange={(e) =>
+                          setReferralCodeInput(normalizeReferralCode(e.target.value))
+                        }
+                        placeholder="Ej. JUAN01 (si un asesor te recomendó KioskoPOS)"
+                        className="input-field font-mono uppercase tracking-wider pr-9 bg-white"
+                      />
+                      <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2">
+                        {validatingRef ? (
+                          <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
+                        ) : refValidation?.valid ? (
+                          <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                        ) : referralCodeInput.length > 0 && refValidation && !refValidation.valid ? (
+                          <XCircle className="h-4 w-4 text-rose-500" />
+                        ) : null}
+                      </div>
+                    </div>
+                    {refValidation?.valid && refValidation.seller_name && (
+                      <p className="text-[11px] font-bold text-emerald-700">
+                        ✓ Asesor verificado: {refValidation.seller_name} ({refValidation.referral_code})
+                      </p>
+                    )}
+                    {!validatingRef &&
+                      referralCodeInput.length > 0 &&
+                      refValidation &&
+                      !refValidation.valid && (
+                        <p className="text-[11px] font-medium text-rose-600">
+                          Código no encontrado o inactivo. Puedes corregirlo o dejar el campo vacío.
+                        </p>
+                      )}
                   </div>
                 </div>
 

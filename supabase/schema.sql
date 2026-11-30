@@ -30,6 +30,8 @@ create table if not exists public.stores (
   trial_starts_at timestamptz,
   subscription_expires_at timestamptz,
   monthly_price_usd numeric(10, 2) not null default 4.00 check (monthly_price_usd >= 0),
+  seller_id uuid,
+  referral_code_used text,
   receipt_footer text not null default '¡Gracias por su compra! Vuelva pronto.',
   created_at timestamptz not null default now()
 );

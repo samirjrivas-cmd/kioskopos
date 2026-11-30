@@ -40,6 +40,8 @@ export interface Store {
   trial_starts_at: string | null;
   subscription_expires_at: string | null;
   monthly_price_usd: number;
+  seller_id?: string | null;
+  referral_code_used?: string | null;
   receipt_footer: string;
   created_at: string;
 }
@@ -178,4 +180,70 @@ export interface AdminPaymentRecord extends SubscriptionPayment {
   owner_email: string;
   store_subscription_status: SubscriptionStatus;
   store_subscription_expires_at: string | null;
+}
+
+export type SellerCommissionStatus = 'pending' | 'paid';
+
+export interface Seller {
+  id: string;
+  user_id: string;
+  full_name: string;
+  phone: string;
+  cedula_rif: string;
+  bank_code: string;
+  referral_code: string;
+  commission_rate: number;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface SellerReferredStore {
+  id: string;
+  name: string;
+  subscription_status: SubscriptionStatus;
+  subscription_plan: SubscriptionPlan;
+  subscription_expires_at: string | null;
+  created_at: string;
+}
+
+export interface SellerCommission {
+  id: string;
+  seller_id: string;
+  store_id: string;
+  store_name: string;
+  payment_id: string;
+  gross_amount_usd: number;
+  commission_rate: number;
+  commission_amount_usd: number;
+  status: SellerCommissionStatus;
+  payout_reference: string | null;
+  created_at: string;
+  paid_at: string | null;
+}
+
+export interface ReferralValidationResult {
+  valid: boolean;
+  seller_id: string | null;
+  seller_name: string | null;
+  referral_code: string | null;
+}
+
+export interface AdminSellerReportItem {
+  id: string;
+  user_id: string;
+  email: string;
+  full_name: string;
+  phone: string;
+  cedula_rif: string;
+  bank_code: string;
+  referral_code: string;
+  commission_rate: number;
+  is_active: boolean;
+  created_at: string;
+  referred_stores_count: number;
+  active_stores_count: number;
+  total_gross_usd: number;
+  pending_commission_usd: number;
+  paid_commission_usd: number;
+  pending_commissions_count: number;
 }
