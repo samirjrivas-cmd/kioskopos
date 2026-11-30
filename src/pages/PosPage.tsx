@@ -405,9 +405,18 @@ export function PosPage() {
   };
 
   const isCashMethod = isCashPaymentMethod(paymentMethod);
+  const isUsdMethod =
+    paymentMethod === 'efectivo_usd' ||
+    paymentMethod === 'cash' ||
+    paymentMethod === 'zelle' ||
+    paymentMethod === 'usdt' ||
+    paymentMethod === 'zelle_usdt';
   const bcvTerminalRate = bcvRate > 0 ? bcvRate : activeRate;
   const bcvTerminalAmountVes =
     bcvTerminalRate > 0 ? roundMoney(cartSummary.total * bcvTerminalRate) : null;
+  const syncedVesAmount =
+    activeRate > 0 ? roundMoney(cartSummary.total * activeRate) : bcvTerminalAmountVes;
+  const syncedRateValue = activeRate > 0 ? activeRate : bcvTerminalRate;
 
   // Cálculos Cashea (inicial opcional + cuotas financiadas)
   const rawCasheaDown = parseFloat(casheaDownpayment.replace(',', '.')) || 0;
@@ -424,7 +433,7 @@ export function PosPage() {
     try {
       await navigator.clipboard.writeText(plain);
       setCopiedAmountKey(key);
-      toast.success(`Monto ${plain} copiado (listo para terminal).`);
+      toast.success(`Monto ${plain} copiado al portapapeles.`);
       window.setTimeout(() => setCopiedAmountKey(null), 2000);
     } catch {
       toast.info(`Monto exacto: ${plain}`);
@@ -1156,11 +1165,11 @@ export function PosPage() {
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-extrabold text-indigo-900">Tasa BCV</span>
                         <span className="text-xs font-extrabold text-indigo-700">
-                          {localSymbol} {bcvRate > 0 ? formatRateNumber(bcvRate) : '0,00'}
+                          Bs. {bcvRate > 0 ? formatRateNumber(bcvRate) : '0,00'}
                         </span>
                       </div>
                       <p className="mt-0.5 text-[10px] text-slate-500">
-                        Punto, Pago Móvil o Transf.
+                        Biopago, Punto, Pago Móvil
                       </p>
                     </button>
 
@@ -1177,7 +1186,7 @@ export function PosPage() {
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-extrabold text-emerald-900">Tasa USDT</span>
                         <span className="text-xs font-extrabold text-emerald-700">
-                          {localSymbol} {usdtRate > 0 ? formatRateNumber(usdtRate) : '0,00'}
+                          Bs. {usdtRate > 0 ? formatRateNumber(usdtRate) : '0,00'}
                         </span>
                       </div>
                       <p className="mt-0.5 text-[10px] text-slate-500">
@@ -1188,7 +1197,7 @@ export function PosPage() {
                 </div>
               )}
 
-              {/* Big Total Banner */}
+              {/* Big Total Banner — Doble Moneda Simultánea ($ USD + Bs.) */}
               <div
                 className={`rounded-2xl border p-4 text-center ${
                   effectiveRateType === 'usdt'
@@ -1197,31 +1206,39 @@ export function PosPage() {
                 }`}
               >
                 <p
-                  className={`text-xs font-semibold uppercase tracking-wider ${
+                  className={`text-xs font-bold uppercase tracking-wider ${
                     effectiveRateType === 'usdt' ? 'text-emerald-700' : 'text-indigo-600'
                   }`}
                 >
                   Total a Cobrar
                 </p>
                 <p
-                  className={`mt-1 text-3xl font-extrabold ${
-                    effectiveRateType === 'usdt' ? 'text-emerald-950' : 'text-indigo-900'
+                  className={`mt-1 text-3xl font-extrabold tracking-tight ${
+                    effectiveRateType === 'usdt' ? 'text-emerald-950' : 'text-indigo-950'
                   }`}
                 >
-                  {formatCurrency(cartSummary.total, currency)}
+                  {formatCurrency(cartSummary.total, '$')}{' '}
+                  <span className="text-lg font-bold opacity-75">USD</span>
                 </p>
-                {secondaryTotal && (
-                  <p
-                    className={`mt-1 text-base font-extrabold ${
-                      effectiveRateType === 'usdt' ? 'text-emerald-700' : 'text-indigo-700'
-                    }`}
-                  >
-                    {secondaryTotal}{' '}
-                    <span className="text-xs font-semibold opacity-80">
-                      ({RATE_TYPE_SHORT[effectiveRateType]}: {localSymbol} {formatRateNumber(activeRate)})
-                    </span>
-                  </p>
-                )}
+
+                <div
+                  className={`mt-2.5 inline-flex flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-xl border px-3.5 py-1.5 ${
+                    effectiveRateType === 'usdt'
+                      ? 'border-emerald-200 bg-white/85 text-emerald-800'
+                      : 'border-indigo-200 bg-white/85 text-indigo-800'
+                  }`}
+                >
+                  <span className="text-xl font-extrabold">
+                    {syncedVesAmount !== null
+                      ? formatCurrency(syncedVesAmount, 'Bs.')
+                      : 'Bs. 0,00'}
+                  </span>
+                  <span className="text-xs font-semibold opacity-80">
+                    {syncedRateValue > 0
+                      ? `(Tasa ${RATE_TYPE_SHORT[effectiveRateType]}: Bs. ${formatRateNumber(syncedRateValue)})`
+                      : '(Sin tasa configurada)'}
+                  </span>
+                </div>
               </div>
 
               {/* Payment Method Grid (10 Venezuelan POS methods including BiopagoBDV, Cashea, Zelle, USDT & Pago Mixto) */}
@@ -1287,8 +1304,8 @@ export function PosPage() {
                 })}
               </div>
 
-              {/* Exact Bolívares Amount Box with 1-Tap Copy for BiopagoBDV / Pago Móvil / Punto / Efectivo Bs */}
-              {isBolivaresMethod(paymentMethod) && bcvTerminalAmountVes !== null && (
+              {/* Asistente para Métodos en Bolívares (BiopagoBDV / Pago Móvil / Punto / Efectivo Bs.) */}
+              {isBolivaresMethod(paymentMethod) && syncedVesAmount !== null && (
                 <div
                   className={`rounded-xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
                     paymentMethod === 'biopago'
@@ -1296,26 +1313,37 @@ export function PosPage() {
                       : 'border-indigo-200 bg-indigo-50/60'
                   }`}
                 >
-                  <div>
+                  <div className="min-w-0">
                     <p
                       className={`text-[11px] font-bold uppercase tracking-wider ${
                         paymentMethod === 'biopago' ? 'text-teal-800' : 'text-indigo-700'
                       }`}
                     >
-                      Monto exacto para {PAYMENT_METHOD_LABELS[paymentMethod]} (BCV{' '}
-                      {formatRateNumber(bcvTerminalRate)})
+                      Monto exacto a digitar en Bs. · {PAYMENT_METHOD_LABELS[paymentMethod]}
                     </p>
                     <p
                       className={`mt-0.5 text-2xl font-extrabold ${
                         paymentMethod === 'biopago' ? 'text-teal-950' : 'text-indigo-950'
                       }`}
                     >
-                      {formatCurrency(bcvTerminalAmountVes, localSymbol)}
+                      {formatCurrency(syncedVesAmount, 'Bs.')}
+                    </p>
+                    <p
+                      className={`mt-1 text-xs font-semibold ${
+                        paymentMethod === 'biopago' ? 'text-teal-800/90' : 'text-indigo-700/90'
+                      }`}
+                    >
+                      Equivalente a{' '}
+                      <strong className="font-extrabold">
+                        {formatCurrency(cartSummary.total, '$')} USD
+                      </strong>{' '}
+                      (Tasa {RATE_TYPE_SHORT[effectiveRateType]}: Bs.{' '}
+                      {formatRateNumber(syncedRateValue)})
                     </p>
                   </div>
                   <button
                     type="button"
-                    onClick={() => handleCopyPlainNumber(bcvTerminalAmountVes, 'terminal-main')}
+                    onClick={() => handleCopyPlainNumber(syncedVesAmount, 'terminal-main')}
                     className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-bold transition shadow-xs shrink-0 ${
                       copiedAmountKey === 'terminal-main'
                         ? 'bg-emerald-600 text-white'
@@ -1327,12 +1355,94 @@ export function PosPage() {
                     {copiedAmountKey === 'terminal-main' ? (
                       <>
                         <Check className="h-4 w-4" />
-                        ¡Copiado ({bcvTerminalAmountVes.toFixed(2)})!
+                        ¡Copiado ({syncedVesAmount.toFixed(2)})!
                       </>
                     ) : (
                       <>
                         <Copy className="h-4 w-4" />
-                        Copiar {bcvTerminalAmountVes.toFixed(2)}
+                        Copiar {syncedVesAmount.toFixed(2)}
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+
+              {/* Asistente para Métodos en Divisas (Efectivo USD $ / Zelle / Binance USDT) */}
+              {isUsdMethod && (
+                <div
+                  className={`rounded-xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                    paymentMethod === 'usdt'
+                      ? 'border-emerald-300 bg-emerald-50/70'
+                      : paymentMethod === 'zelle'
+                      ? 'border-purple-300 bg-purple-50/70'
+                      : 'border-indigo-200 bg-indigo-50/60'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <p
+                      className={`text-[11px] font-bold uppercase tracking-wider ${
+                        paymentMethod === 'usdt'
+                          ? 'text-emerald-800'
+                          : paymentMethod === 'zelle'
+                          ? 'text-purple-800'
+                          : 'text-indigo-700'
+                      }`}
+                    >
+                      Monto exacto en divisas · {PAYMENT_METHOD_LABELS[paymentMethod]}
+                    </p>
+                    <p
+                      className={`mt-0.5 text-2xl font-extrabold ${
+                        paymentMethod === 'usdt'
+                          ? 'text-emerald-950'
+                          : paymentMethod === 'zelle'
+                          ? 'text-purple-950'
+                          : 'text-indigo-950'
+                      }`}
+                    >
+                      {formatCurrency(cartSummary.total, '$')}{' '}
+                      <span className="text-base font-bold opacity-80">USD</span>
+                    </p>
+                    {syncedVesAmount !== null && syncedRateValue > 0 && (
+                      <p
+                        className={`mt-1 text-xs font-semibold ${
+                          paymentMethod === 'usdt'
+                            ? 'text-emerald-800/90'
+                            : paymentMethod === 'zelle'
+                            ? 'text-purple-800/90'
+                            : 'text-indigo-700/90'
+                        }`}
+                      >
+                        Equivalente a{' '}
+                        <strong className="font-extrabold">
+                          {formatCurrency(syncedVesAmount, 'Bs.')}
+                        </strong>{' '}
+                        (Tasa {RATE_TYPE_SHORT[effectiveRateType]}: Bs.{' '}
+                        {formatRateNumber(syncedRateValue)})
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyPlainNumber(cartSummary.total, 'usd-main')}
+                    className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-bold transition shadow-xs shrink-0 ${
+                      copiedAmountKey === 'usd-main'
+                        ? 'bg-emerald-600 text-white'
+                        : paymentMethod === 'usdt'
+                        ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                        : paymentMethod === 'zelle'
+                        ? 'bg-purple-600 text-white hover:bg-purple-700'
+                        : 'bg-indigo-600 text-white hover:bg-indigo-700'
+                    }`}
+                  >
+                    {copiedAmountKey === 'usd-main' ? (
+                      <>
+                        <Check className="h-4 w-4" />
+                        ¡Copiado ({cartSummary.total.toFixed(2)})!
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4" />
+                        Copiar {cartSummary.total.toFixed(2)}
                       </>
                     )}
                   </button>
