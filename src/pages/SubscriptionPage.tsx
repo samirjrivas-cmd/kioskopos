@@ -295,7 +295,7 @@ export function SubscriptionPage() {
           <div className="grid grid-cols-2 gap-4">
             <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                Mensualidad KioskoPOS
+                Mensualidad Kiosco VPOS
               </p>
               <p className="mt-1 text-2xl font-extrabold text-slate-900">
                 {formatCurrency(monthlyPriceUsd, '$')}
@@ -354,7 +354,7 @@ export function SubscriptionPage() {
           <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
             <div>
               <h2 className="text-sm font-bold text-slate-900">
-                Datos Oficiales de Pago Móvil — KioskoPOS
+                Datos Oficiales de Pago Móvil — Kiosco VPOS
               </h2>
               <p className="text-[11px] text-slate-500">
                 Realiza tu pago y adjunta el comprobante en el formulario inferior.

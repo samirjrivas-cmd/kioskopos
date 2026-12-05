@@ -353,17 +353,24 @@ export function AdminSubscriptionsPage() {
     <div className="space-y-6 pb-10">
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700 mb-1.5">
-            <ShieldCheck className="h-3.5 w-3.5" />
-            Panel Privado Super Administrador
+        <div className="flex items-start gap-3">
+          <img
+            src="/brand/logo.png"
+            alt="Kiosco VPOS"
+            className="h-11 w-11 rounded-xl object-contain bg-white p-1 border border-slate-200 shadow-xs shrink-0 mt-0.5"
+          />
+          <div>
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-teal-50 border border-teal-200 px-2.5 py-0.5 text-[11px] font-bold text-teal-700 mb-1.5">
+              <ShieldCheck className="h-3.5 w-3.5" />
+              Panel Privado Super Administrador · Kiosco VPOS
+            </div>
+            <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">
+              Admin SaaS Kiosco VPOS — Suscripciones y Vendedores
+            </h1>
+            <p className="text-sm text-slate-500">
+              Aprueba suscripciones, gestiona comercios registrados y liquida comisiones a tu red de vendedores.
+            </p>
           </div>
-          <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">
-            Admin SaaS — Suscripciones y Vendedores
-          </h1>
-          <p className="text-sm text-slate-500">
-            Aprueba suscripciones, gestiona comercios registrados y liquida comisiones a tu red de vendedores.
-          </p>
         </div>
 
         <button

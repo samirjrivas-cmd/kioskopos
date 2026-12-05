@@ -23,8 +23,12 @@ function AppRoutes() {
     return (
       <div className="flex h-screen w-full items-center justify-center bg-[#F8FAFC]">
         <div className="flex flex-col items-center gap-3">
-          <div className="h-10 w-10 animate-spin rounded-full border-4 border-indigo-200 border-t-indigo-600" />
-          <p className="text-sm font-medium text-slate-500">Cargando KioskoPOS...</p>
+          <img
+            src="/brand/logo.png"
+            alt="Kiosco VPOS"
+            className="h-16 w-16 rounded-2xl object-contain bg-white p-1.5 border border-slate-200 shadow-sm animate-pulse"
+          />
+          <p className="text-sm font-semibold text-slate-600">Cargando Kiosco VPOS...</p>
         </div>
       </div>
     );

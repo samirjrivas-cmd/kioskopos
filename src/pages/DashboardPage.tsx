@@ -186,7 +186,7 @@ export function DashboardPage() {
             </div>
             <div>
               <h2 className="text-sm font-bold text-slate-900">
-                ¿Quieres probar KioskoPOS con datos reales de inmediato?
+                ¿Quieres probar Kiosco VPOS con datos reales de inmediato?
               </h2>
               <p className="text-xs text-slate-600 mt-0.5 max-w-xl">
                 Carga un catálogo completo de Bodega / Licorería con 16 productos, precios al mayor, clientes con fiados y ventas de los últimos 7 días.

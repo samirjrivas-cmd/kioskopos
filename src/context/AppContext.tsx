@@ -638,7 +638,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
     const handleOffline = () => {
       setIsOnline(false);
-      toast.warning('Sin conexión a internet. KioskoPOS continúa operando en Modo Offline.', {
+      toast.warning('Sin conexión a internet. Kiosco VPOS continúa operando en Modo Offline.', {
         duration: 4500,
       });
     };

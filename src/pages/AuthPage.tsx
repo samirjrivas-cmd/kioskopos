@@ -11,7 +11,6 @@ import {
   Receipt,
   ScanBarcode,
   Sparkles,
-  Store,
   Tag,
   Users,
 } from 'lucide-react';
@@ -101,7 +100,7 @@ export function AuthPage() {
     try {
       if (mode === 'login') {
         await signIn(email, password);
-        toast.success('¡Bienvenido de nuevo a KioskoPOS!');
+        toast.success('¡Bienvenido de nuevo a Kiosco VPOS!');
       } else {
         const res = await signUp(email, password, fullName);
         if (res.needsEmailConfirmation) {
@@ -139,14 +138,16 @@ export function AuthPage() {
         {/* Top brand */}
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
-              <Store className="h-5 w-5" />
-            </div>
+            <img
+              src="/brand/logo.png"
+              alt="Kiosco VPOS"
+              className="h-9 w-9 rounded-xl object-contain bg-white p-0.5 border border-slate-200 shadow-xs shrink-0"
+            />
             <div>
               <span className="text-lg font-extrabold tracking-tight text-slate-900">
-                Kiosko<span className="text-indigo-600">POS</span>
+                Kiosco <span className="text-teal-600">VPOS</span>
               </span>
-              <span className="ml-2 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-700 border border-emerald-200">
+              <span className="ml-2 rounded-full bg-teal-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-teal-700 border border-teal-200">
                 SaaS B2B
               </span>
             </div>
@@ -154,7 +155,15 @@ export function AuthPage() {
         </div>
 
         {/* Center form */}
-        <div className="mx-auto w-full max-w-md py-10">
+        <div className="mx-auto w-full max-w-md py-8">
+          {/* Official Centered Brand Logo */}
+          <div className="mb-6 flex flex-col items-center text-center">
+            <img
+              src="/brand/logo.png"
+              alt="Kiosco VPOS"
+              className="h-32 w-32 sm:h-36 sm:w-36 rounded-3xl object-contain bg-white p-2 border border-slate-100 shadow-md"
+            />
+          </div>
           {sellerPortalMode && (
             <div className="mb-4 flex items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50/80 px-3.5 py-2.5 text-xs text-indigo-800">
               <span className="inline-flex items-center gap-2 font-bold">
@@ -356,7 +365,7 @@ export function AuthPage() {
                 className="w-full flex items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 px-4 py-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100/70 transition"
               >
                 <Award className="h-4 w-4 text-emerald-600" />
-                ¿Quieres vender KioskoPOS? Entra al Portal de Vendedores
+                ¿Quieres vender Kiosco VPOS? Entra al Portal de Vendedores
               </button>
             )}
 
@@ -370,7 +379,7 @@ export function AuthPage() {
 
         {/* Footer */}
         <p className="text-xs text-slate-400">
-          © {new Date().getFullYear()} KioskoPOS · Diseñado para bodegas, abastos, licorerías y minimarkets.
+          © {new Date().getFullYear()} Kiosco VPOS · Diseñado para bodegas, abastos, licorerías y minimarkets.
         </p>
       </div>
 

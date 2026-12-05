@@ -236,13 +236,20 @@ export function SellerPortalPage({ standalone = false }: SellerPortalPageProps) 
   ) : !seller ? (
     /* SELLER REGISTRATION FORM */
     <div className="mx-auto max-w-2xl space-y-6 pb-10">
-      <div className="rounded-2xl border border-indigo-200 bg-gradient-to-br from-indigo-600 via-indigo-700 to-slate-900 p-6 text-white shadow-lg">
-        <div className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-bold text-emerald-300 mb-3">
-          <Sparkles className="h-3.5 w-3.5" />
-          Programa de Vendedores KioskoPOS
+      <div className="rounded-2xl border border-teal-200 bg-gradient-to-br from-teal-700 via-slate-900 to-indigo-950 p-6 text-white shadow-lg">
+        <div className="flex items-center gap-3 mb-3">
+          <img
+            src="/brand/logo.png"
+            alt="Kiosco VPOS"
+            className="h-11 w-11 rounded-xl object-contain bg-white p-1 shadow-sm shrink-0"
+          />
+          <div className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-bold text-emerald-300">
+            <Sparkles className="h-3.5 w-3.5" />
+            Programa de Vendedores Kiosco VPOS
+          </div>
         </div>
         <h1 className="text-2xl font-extrabold tracking-tight">
-          Gana comisiones recurrentes vendiendo KioskoPOS
+          Gana comisiones recurrentes vendiendo Kiosco VPOS
         </h1>
         <p className="mt-2 text-sm text-indigo-100 leading-relaxed">
           Tus clientes reciben <strong>2 meses (60 días) de prueba gratuita por Bs. 1,00</strong> y
@@ -706,12 +713,14 @@ export function SellerPortalPage({ standalone = false }: SellerPortalPageProps) 
       <header className="border-b border-slate-200 bg-white px-4 sm:px-6 py-3.5">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white">
-              <StoreIcon className="h-5 w-5" />
-            </div>
+            <img
+              src="/brand/logo.png"
+              alt="Kiosco VPOS"
+              className="h-9 w-9 rounded-xl object-contain bg-white p-0.5 border border-slate-200 shadow-xs shrink-0"
+            />
             <div>
               <span className="text-base font-extrabold text-slate-900">
-                Kiosko<span className="text-indigo-600">POS</span>
+                Kiosco <span className="text-teal-600">VPOS</span>
               </span>
               <p className="text-[11px] text-slate-500">Portal de Vendedores y Referidos</p>
             </div>

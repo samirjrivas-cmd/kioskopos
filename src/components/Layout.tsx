@@ -15,7 +15,6 @@ import {
   Settings,
   ShieldCheck,
   ShoppingCart,
-  Store as StoreIcon,
   Users,
   WifiOff,
   X,
@@ -142,34 +141,50 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
   const sidebarContent = (
     <div className="flex h-full flex-col bg-white border-r border-slate-200">
-      {/* Dynamic Store Brand Header */}
-      <div className="flex items-center gap-3 border-b border-slate-100 px-4 py-4">
-        {store?.logo_url ? (
-          <img
-            src={store.logo_url}
-            alt={store.name}
-            className="h-10 w-10 rounded-xl object-cover border border-slate-200 shrink-0"
-          />
-        ) : (
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
-            <StoreIcon className="h-5 w-5" />
+      {/* Official Kiosco VPOS Brand + Active Store Header */}
+      <div className="border-b border-slate-100 px-4 py-3.5 space-y-2.5">
+        <div className="flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src="/brand/logo.png"
+              alt="Kiosco VPOS"
+              className="h-9 w-9 rounded-xl object-contain bg-white p-0.5 border border-slate-200/80 shadow-xs shrink-0"
+            />
+            <div className="min-w-0">
+              <span className="block truncate text-base font-extrabold tracking-tight text-slate-900">
+                Kiosco <span className="text-teal-600">VPOS</span>
+              </span>
+              <span className="block truncate text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                Sistema POS Comercial
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobileOpen(false)}
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 lg:hidden"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {store && (
+          <div className="flex items-center gap-2 rounded-xl bg-slate-50 border border-slate-200/70 px-2.5 py-1.5">
+            {store.logo_url && (
+              <img
+                src={store.logo_url}
+                alt={store.name}
+                className="h-6 w-6 rounded-md object-cover border border-slate-200 shrink-0"
+              />
+            )}
+            <div className="min-w-0 flex-1">
+              <h1 className="truncate text-xs font-bold text-slate-800">{store.name}</h1>
+              {store.tax_id && (
+                <p className="truncate text-[10px] text-slate-500">{store.tax_id}</p>
+              )}
+            </div>
           </div>
         )}
-        <div className="min-w-0 flex-1">
-          <h1 className="truncate text-sm font-bold text-slate-900">
-            {store?.name || 'KioskoPOS'}
-          </h1>
-          <p className="truncate text-[11px] text-slate-500">
-            {store?.tax_id || 'Sistema POS Comercial'}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setMobileOpen(false)}
-          className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 lg:hidden"
-        >
-          <X className="h-5 w-5" />
-        </button>
       </div>
 
       {/* Discreet Subscription Status Pill */}
@@ -330,7 +345,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <span className="text-xs font-semibold text-slate-500 truncate">
               {navItems.find((item) =>
                 item.end ? location.pathname === item.to : location.pathname.startsWith(item.to)
-              )?.label || 'KioskoPOS'}
+              )?.label || 'Kiosco VPOS'}
             </span>
             {renderConnectionBadge(false)}
           </div>
@@ -348,19 +363,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
               >
                 <Menu className="h-5 w-5" />
               </button>
-              {store?.logo_url ? (
-                <img
-                  src={store.logo_url}
-                  alt={store.name}
-                  className="h-8 w-8 rounded-lg object-cover border border-slate-200"
-                />
-              ) : (
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-white">
-                  <StoreIcon className="h-4 w-4" />
-                </div>
-              )}
-              <span className="truncate text-sm font-bold text-slate-900">
-                {store?.name || 'KioskoPOS'}
+              <img
+                src="/brand/logo.png"
+                alt="Kiosco VPOS"
+                className="h-8 w-8 rounded-lg object-contain bg-white p-0.5 border border-slate-200 shrink-0"
+              />
+              <span className="truncate text-sm font-extrabold text-slate-900">
+                {store?.name || 'Kiosco VPOS'}
               </span>
             </div>
 

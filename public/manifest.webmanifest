@@ -1,13 +1,13 @@
 {
-  "name": "KioskoPOS — Punto de Venta e Inventario",
-  "short_name": "KioskoPOS",
+  "name": "Kiosco VPOS — Punto de Venta e Inventario",
+  "short_name": "Kiosco VPOS",
   "description": "Sistema POS multi-comercio offline-first con inventario Kardex, tasa dual BCV/USDT y control de fiados.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#F8FAFC",
-  "theme_color": "#4F46E5",
+  "theme_color": "#0D9488",
   "lang": "es-VE",
   "categories": ["business", "finance", "productivity"],
   "icons": [

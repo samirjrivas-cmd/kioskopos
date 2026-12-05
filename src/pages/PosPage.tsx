@@ -618,9 +618,11 @@ export function PosPage() {
               className="h-9 w-9 rounded-lg object-cover border border-slate-200 shrink-0"
             />
           ) : (
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white">
-              <StoreIcon className="h-5 w-5" />
-            </div>
+            <img
+              src="/brand/logo.png"
+              alt="Kiosco VPOS"
+              className="h-9 w-9 rounded-lg object-contain bg-white p-0.5 border border-slate-200 shrink-0"
+            />
           )}
           <div className="min-w-0">
             <h1 className="truncate text-sm font-extrabold text-slate-900">

@@ -222,12 +222,14 @@ export function OnboardingPage() {
       <header className="border-b border-slate-200 bg-white px-6 py-4">
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white">
-              <StoreIcon className="h-5 w-5" />
-            </div>
+            <img
+              src="/brand/logo.png"
+              alt="Kiosco VPOS"
+              className="h-9 w-9 rounded-xl object-contain bg-white p-0.5 border border-slate-200 shadow-xs shrink-0"
+            />
             <div>
               <span className="text-base font-extrabold text-slate-900">
-                Kiosko<span className="text-indigo-600">POS</span>
+                Kiosco <span className="text-teal-600">VPOS</span>
               </span>
               <p className="text-[11px] text-slate-500">Asistente de configuración inicial</p>
             </div>
@@ -255,8 +257,22 @@ export function OnboardingPage() {
       </header>
 
       {/* Main Wizard */}
-      <div className="flex-1 px-4 py-8 sm:py-12">
+      <div className="flex-1 px-4 py-8 sm:py-10">
         <div className="mx-auto max-w-2xl">
+          {/* Official Centered Brand Welcome Logo */}
+          <div className="mb-6 flex flex-col items-center text-center">
+            <img
+              src="/brand/logo.png"
+              alt="Kiosco VPOS"
+              className="h-32 w-32 rounded-3xl object-contain bg-white p-2 border border-slate-200/80 shadow-md"
+            />
+            <h1 className="mt-3 text-xl font-extrabold tracking-tight text-slate-900">
+              Bienvenido a Kiosco <span className="text-teal-600">VPOS</span>
+            </h1>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Configura tu comercio en 2 pasos para comenzar a facturar.
+            </p>
+          </div>
           {/* Step Indicator */}
           <div className="mb-8 flex items-center justify-center gap-4">
             <div className="flex items-center gap-2">
@@ -454,7 +470,7 @@ export function OnboardingPage() {
                         onChange={(e) =>
                           setReferralCodeInput(normalizeReferralCode(e.target.value))
                         }
-                        placeholder="Ej. JUAN01 (si un asesor te recomendó KioskoPOS)"
+                        placeholder="Ej. JUAN01 (si un asesor te recomendó Kiosco VPOS)"
                         className="input-field font-mono uppercase tracking-wider pr-9 bg-white"
                       />
                       <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2">
