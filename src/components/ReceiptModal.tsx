@@ -1,4 +1,4 @@
-import { CheckCircle2, MessageCircle, Printer, X } from 'lucide-react';
+import { CheckCircle2, MessageCircle, Printer, Store as StoreIcon, X } from 'lucide-react';
 import { Customer, Sale, Store } from '@/types/database';
 import {
   formatCurrency,
@@ -127,7 +127,7 @@ export function ReceiptModal({
         : '',
       `--------------------------`,
       store.receipt_footer || '¡Gracias por su compra!',
-      `_Emitido con Kiosco VPOS_`,
+      `_Powered by Kiosco VPOS_`,
     ].filter(Boolean);
 
     const text = encodeURIComponent(lines.join('\n'));
@@ -172,11 +172,9 @@ export function ReceiptModal({
                   className="mb-2 h-14 w-14 rounded-xl object-cover border border-slate-200"
                 />
               ) : (
-                <img
-                  src="/brand/logo.png"
-                  alt="Kiosco VPOS"
-                  className="mb-2 h-12 w-12 rounded-xl object-contain bg-white p-0.5 border border-slate-200"
-                />
+                <div className="mb-2 flex h-12 w-12 items-center justify-center rounded-xl bg-slate-100 text-slate-500 border border-slate-200">
+                  <StoreIcon className="h-6 w-6" />
+                </div>
               )}
               <h4 className="text-sm font-extrabold uppercase tracking-wide text-slate-900">
                 {store.name}
@@ -332,7 +330,14 @@ export function ReceiptModal({
             {/* Footer */}
             <div className="border-t border-dashed border-slate-300 pt-3 text-center text-[11px] text-slate-600">
               <p>{store.receipt_footer || '¡Gracias por su compra!'}</p>
-              <p className="mt-1.5 text-[9px] text-slate-400">Emitido con Kiosco VPOS</p>
+              <p className="mt-2 inline-flex items-center justify-center gap-1.5 text-[9px] text-slate-400">
+                <img
+                  src="/brand/logo.png"
+                  alt="Kiosco VPOS"
+                  className="h-3.5 w-3.5 rounded-xs object-contain"
+                />
+                <span>Powered by Kiosco VPOS</span>
+              </p>
             </div>
           </div>
         </div>

@@ -15,6 +15,7 @@ import {
   Settings,
   ShieldCheck,
   ShoppingCart,
+  Store as StoreIcon,
   Users,
   WifiOff,
   X,
@@ -169,13 +170,17 @@ export function Layout({ children }: { children: React.ReactNode }) {
         </div>
 
         {store && (
-          <div className="flex items-center gap-2 rounded-xl bg-slate-50 border border-slate-200/70 px-2.5 py-1.5">
-            {store.logo_url && (
+          <div className="flex items-center gap-2.5 rounded-xl bg-slate-50 border border-slate-200/70 px-2.5 py-2">
+            {store.logo_url ? (
               <img
                 src={store.logo_url}
                 alt={store.name}
-                className="h-6 w-6 rounded-md object-cover border border-slate-200 shrink-0"
+                className="h-8 w-8 rounded-lg object-cover border border-slate-200 bg-white shrink-0"
               />
+            ) : (
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white border border-slate-200 text-slate-500">
+                <StoreIcon className="h-4 w-4" />
+              </div>
             )}
             <div className="min-w-0 flex-1">
               <h1 className="truncate text-xs font-bold text-slate-800">{store.name}</h1>
@@ -339,9 +344,27 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
       {/* Main Content Area */}
       <div className="flex flex-1 flex-col min-w-0 overflow-hidden">
-        {/* Desktop Top Header / Navbar with Connection Status + Dual Exchange Rate Bar */}
+        {/* Desktop Top Header / Navbar with Active Store Logo + Connection Status + Dual Exchange Rate Bar */}
         <header className="hidden lg:flex items-center justify-between gap-4 border-b border-slate-200 bg-white px-6 py-2.5 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
+            {store && (
+              <div className="flex items-center gap-2 pr-2.5 border-r border-slate-200 min-w-0">
+                {store.logo_url ? (
+                  <img
+                    src={store.logo_url}
+                    alt={store.name}
+                    className="h-7 w-7 rounded-lg object-cover border border-slate-200 bg-white shrink-0"
+                  />
+                ) : (
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 border border-slate-200 text-slate-500">
+                    <StoreIcon className="h-3.5 w-3.5" />
+                  </div>
+                )}
+                <span className="truncate text-xs font-bold text-slate-800 max-w-[160px]">
+                  {store.name}
+                </span>
+              </div>
+            )}
             <span className="text-xs font-semibold text-slate-500 truncate">
               {navItems.find((item) =>
                 item.end ? location.pathname === item.to : location.pathname.startsWith(item.to)
@@ -363,13 +386,19 @@ export function Layout({ children }: { children: React.ReactNode }) {
               >
                 <Menu className="h-5 w-5" />
               </button>
-              <img
-                src="/brand/logo.png"
-                alt="Kiosco VPOS"
-                className="h-8 w-8 rounded-lg object-contain bg-white p-0.5 border border-slate-200 shrink-0"
-              />
+              {store?.logo_url ? (
+                <img
+                  src={store.logo_url}
+                  alt={store.name}
+                  className="h-8 w-8 rounded-lg object-cover border border-slate-200 bg-white shrink-0"
+                />
+              ) : (
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 border border-slate-200 text-slate-500">
+                  <StoreIcon className="h-4 w-4" />
+                </div>
+              )}
               <span className="truncate text-sm font-extrabold text-slate-900">
-                {store?.name || 'Kiosco VPOS'}
+                {store?.name || 'Mi Comercio'}
               </span>
             </div>
 

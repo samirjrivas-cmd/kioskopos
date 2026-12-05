@@ -626,6 +626,7 @@ export function SettingsPage() {
               <p className="text-[10px] text-slate-500 leading-relaxed">
                 {receiptFooter || '¡Gracias por su compra!'}
               </p>
+              <p className="pt-1 text-[9px] text-slate-400">Powered by Kiosco VPOS</p>
             </div>
           </div>
 
